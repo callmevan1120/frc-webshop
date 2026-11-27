@@ -7,6 +7,15 @@ app_license = "mit"
 
 required_apps = ["erpnext"]
 
+# User.default_app = frc_webshop resolves here, so portal login lands on the catalog.
+add_to_apps_screen = [
+	{
+		"name": "frc_webshop",
+		"title": "FRC Webshop",
+		"route": "/all-products",
+	},
+]
+
 before_request = ["frc_webshop.webshop_shell.allow_admin_invoice_detail"]
 
 web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=47"
