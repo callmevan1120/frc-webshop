@@ -27,12 +27,7 @@
 	font-weight: 600;
 }
 
-/* RFQ submits the quotation without an address (address is only required by checkout). */
-#page-cart .cart-container .cart-payment-addresses [data-section="shipping-address"],
-#page-cart .cart-container .cart-payment-addresses [data-section="billing-address"],
-#page-cart .cart-container .cart-payment-addresses .checkbox {
-	display: none !important;
-}
+/* Keep the address panel visible: checkout needs a shipping or billing address. */
 
 /* Portal shell — ERPNext Desk-style sidebar, no drawer ------------------- */
 /* Frappe already ships this font; only the CSS mapping is ours (no dependency added). */
@@ -661,6 +656,38 @@ body[data-path="order"] .page_content > div:first-child {
 	color: var(--text-muted, #6c757d);
 	font-size: 12px;
 	line-height: 1.5;
+}
+
+.frc-detail-progress .frc-pipeline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.frc-detail-progress .frc-step {
+	padding: 4px 8px;
+	border-radius: 999px;
+	background: var(--gray-100, #f4f5f6);
+	color: var(--text-muted, #6c757d);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.frc-detail-progress .frc-step.done {
+	background: var(--text-color, #212529);
+	color: #fff;
+}
+
+.frc-detail-progress .frc-step-arrow {
+	color: var(--text-muted, #6c757d);
+	font-size: 12px;
+}
+
+.frc-progress-detail {
+	margin-top: 10px;
+	color: var(--text-muted, #6c757d);
+	font-size: 12px;
 }
 
 @media (max-width: 991px) {
@@ -1707,4 +1734,24 @@ body[data-path="all-products"] .frc-search-empty {
 	body[data-path="all-products"] #products-grid-area {
 		grid-template-columns: 1fr;
 	}
+}
+
+/* One action per card: always Add to Quote; hide items with no stock. */
+body[data-path="all-products"] #products-grid-area .item-card:has(.out-of-stock),
+body[data-path="all-products"] #products-list-area .list-row:has(.out-of-stock) {
+	display: none !important;
+}
+
+body[data-path="all-products"] #products-grid-area .item-card .btn-add-to-cart-list:not(.go-to-cart):not(.go-to-cart-grid),
+body[data-path="all-products"] #products-list-area .list-row .btn-add-to-cart-list:not(.go-to-cart):not(.go-to-cart-grid) {
+	display: inline-flex !important;
+	align-items: center;
+	justify-content: center;
+}
+
+body[data-path="all-products"] #products-grid-area .item-card .go-to-cart,
+body[data-path="all-products"] #products-grid-area .item-card .go-to-cart-grid,
+body[data-path="all-products"] #products-list-area .list-row .go-to-cart,
+body[data-path="all-products"] #products-list-area .list-row .go-to-cart-grid {
+	display: none !important;
 }

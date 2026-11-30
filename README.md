@@ -14,13 +14,13 @@ Frappe/ERPNext 15–16 (lihat `pyproject.toml`).
 | File | Fungsi |
 |------|--------|
 | `pyproject.toml` | Metadata app yang dibaca bench/Frappe Cloud |
-| `frc_webshop/hooks.py` | Hook asset, portal sidebar, dan invoice gate |
-| `frc_webshop/webshop_shell.py` | Portal sidebar, redirect `/orders`, gate `/invoices`, izin detail invoice untuk admin |
+| `frc_webshop/hooks.py` | Hook asset, portal sidebar, invoice/order gate, validasi checkout, default delivery date |
+| `frc_webshop/webshop_shell.py` | Portal sidebar, read-only Orders untuk FRC/admin, gate `/invoices`, izin detail invoice/Sales Order untuk admin |
 | `frc_webshop/webshop_ui.py` | Endpoint aman `get_webshop_item_uoms` untuk detail Quotation dan Invoice |
 | `frc_webshop/public/css/frc-webshop.css` | Styling shell, bottom nav, detail Quotation/Invoice, All Products search, List View mobile, chip/popover filter tanggal |
-| `frc_webshop/public/js/frc-webshop.js` | Shell, bottom nav, builder detail, search/filter kartu, lazy price/UOM, klik kartu +qty, filter tanggal server-side |
+| `frc_webshop/public/js/frc-webshop.js` | Shell, bottom nav (termasuk Orders), builder detail, search/filter kartu, lazy price/UOM, klik kartu +qty, filter tanggal server-side |
 | `frc_webshop/setup/frc_webshop_local.py` | Setup/teardown lokal untuk 48 Customer FRC (idempoten) |
-| `frc_webshop/tests/test_webshop_ui.py` | 78 test regresi UI + hook + gate |
+| `frc_webshop/tests/test_webshop_ui.py` | Test regresi UI + hook + gate |
 | `docs/frc-webshop-quickstart.md` | Alur lokal FRC → Finance → Gudang |
 
 ## Pasang di bench
@@ -58,26 +58,44 @@ Test regresi dijalankan di app tujuan:
 bench --site <site> run-tests --module frc_webshop.tests.test_webshop_ui
 ```
 
-Pastikan 78 test lolos sebelum deploy. Sebagian test memakai data FRC lokal
+Pastikan semua test lolos sebelum deploy. Sebagian test memakai data FRC lokal
 (`erp.localhost`), jadi siapkan fixture yang sama bila dijalankan di site lain.
 
 ## Batasan desain
 
 - Dibuat untuk storefront FRC; jangan dipakai di site lain tanpa menyesuaikan
   data Customer, Website Item, dan price list.
-- `enable_checkout = 0`: tidak ada payment gateway. CTA tetap **Request for Quote**.
+- `enable_checkout = 1`: CTA cart adalah **Place Order**; checkout membuat Sales Order
+  submitted. Native Webshop mewajibkan Payment Gateway Account. Patch `enable_checkout`
+  tidak membuat akun gateway; ia hanya mengaktifkan checkout bila
+  `Webshop Settings.payment_gateway_account` sudah menunjuk akun valid. Bila belum ada,
+  patch mencatat error dan membiarkan checkout nonaktif; set akunnya lebih dulu, lalu
+  jalankan `bench --site <site> execute frc_webshop.patches.enable_checkout.execute`.
+  Tidak ada setting Accounts Payable dan tidak ada gateway online.
 - Warna oranye `#ee4d2d` hanya untuk header/summary/banner/cart badge; tombol
   utama hitam.
 - Harga, tanggal, dan status di detail **hanya** dari data Quotation/Sales Invoice
   yang ada. Detail Invoice memakai builder yang sama dengan Quotation, termasuk qty/UOM.
-- All Products: search menyaring kartu di browser; klik kartu menambah 1 qty dan klik
-  berikutnya menambah lagi. Gambar/harga dimuat bertahap, dan daftar di-cache 5 menit.
-- Admin/System Manager dibolehkan mengakses `/invoices` dan detail `/invoices/<name>`;
-  customer tetap lewat website permission. Route `/orders` ditutup untuk semua.
+- All Products: search menyaring kartu di browser; semua kartu memakai satu aksi
+  **Add to Quote**, dan kartu stok kosong disembunyikan. Klik kartu menambah 1 qty
+  dan klik berikutnya menambah lagi. Gambar/harga dimuat bertahap, dan daftar di-cache 5 menit.
+- Cart: qty bertambah/berkurang diperbarui di tempat tanpa overlay gelap atau rebuild
+  seluruh tabel; total baris dan ringkasan ikut berubah.
+- FRC melihat **Orders** read-only untuk Sales Order miliknya. Tidak ada tombol edit,
+  submit, cancel, atau ubah delivery date.
+- Finance membuat dan submit Sales Invoice manual dari Sales Order. Warehouse baru
+  melepas SO setelah ada invoice submitted yang menutup net total SO; pembayaran tidak
+  diminta di gate ini. Tidak ada auto-invoice dan tidak ada partial-invoice release.
+- Delivery date SO default H+1 hanya untuk SO webshop (`order_type = Shopping Cart`);
+  SO dari desk tidak diubah. Logistik bisa mengubahnya setelah SO submit.
+- Admin/System Manager dibolehkan mengakses `/invoices`, detail `/invoices/<name>`,
+  `/orders`, dan detail Sales Order; customer tetap lewat website permission.
+  Non-FRC dan Guest tetap diblokir dari `/orders`.
 - Filter tanggal daftar Quotation memakai `transaction_date`; daftar Invoice memakai
   `posting_date`. Filter dijalankan server-side lewat query param portal list.
 
 ## Status
 
-Kode di repo ini disalin dari workspace lokal pada 2026-11-27 (v47). Tidak ada
-perubahan struktur data atau migrate.
+Kode di repo ini disalin dari workspace lokal pada 2026-11-27 (v49). Patch
+`enable_checkout` mengubah Webshop Settings; tidak ada DocType baru. Gate invoice
+berada di app `warehouse_app` dan harus ikut di-deploy ke site cloud yang sama.

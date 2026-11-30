@@ -1,17 +1,15 @@
 import frappe
 
-HOME_PAGE = "/all-products"
 APP = "frc_webshop"
 
 
 def execute():
-	"""Land Customer portal users on the storefront, not /apps or /desk."""
-	if frappe.db.exists("Role", "Customer"):
-		frappe.db.set_value("Role", "Customer", "home_page", HOME_PAGE)
+	"""Land Customer portal users on the storefront, not /apps or /desk.
 
-	if frappe.db.get_single_value("Website Settings", "home_page") != HOME_PAGE:
-		frappe.db.set_single_value("Website Settings", "home_page", HOME_PAGE)
-
+	The redirect is keyed to an FRC portal user, not the raw Customer role:
+	staff accounts may carry the Customer role too. Website Settings.home_page
+	stays a site-wide fallback so staff keep their normal desk/portal landing.
+	"""
 	users = frappe.get_all(
 		"Has Role",
 		filters={"role": "Customer", "parenttype": "User"},

@@ -155,18 +155,11 @@
   const BOTTOM_NAV_ROUTES = [
     ["/all-products", "Products"],
     ["/cart", "Cart"],
+    ["/orders", "Orders"],
     ["/quotations", "Quotes"],
     ["/invoices", "Invoices"],
     ["/me", "Account"],
   ];
-
-  function redirectLoginToStorefront() {
-    if (document.body.dataset.path !== "login") return;
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("redirect-to") === "/all-products") return;
-    url.searchParams.set("redirect-to", "/all-products");
-    window.history.replaceState(null, "", url);
-  }
 
   function addBottomNav() {
     if (document.body.dataset.path === "login") return;
@@ -440,6 +433,20 @@
     section.appendChild(paymentRow(totalLabel, money(meta && meta.grand_total), true));
   }
 
+  function buildProgressSection(form, meta) {
+    const section = appendSection(form, "frc-detail-progress", "Proses");
+    const delivered = Number(meta && meta.per_delivered) || 0;
+    const billed = Number(meta && meta.per_billed) || 0;
+    const pipeline = document.createElement("div");
+    pipeline.className = "frc-pipeline frc-detail-pipeline";
+    pipeline.innerHTML = stageMarkup([true, true, billed >= 100, delivered >= 100]);
+    section.appendChild(pipeline);
+    const detail = document.createElement("div");
+    detail.className = "frc-progress-detail";
+    detail.textContent = "Terkirim: " + delivered + "% · Ditagih: " + billed + "%";
+    section.appendChild(detail);
+  }
+
   function clockTime(value) {
     const match = String(value || "").match(/\d{2}:\d{2}:\d{2}/);
     return match ? match[0] : "—";
@@ -462,10 +469,26 @@
     form.className = "frc-detail-form frc-order-detail";
     buildOrderHeader(form, meta, name, options);
     buildCustomerSection(form, meta, options);
+    if (options && options.showProgress) buildProgressSection(form, meta);
     buildProductSection(form, rows);
     buildPaymentSection(form, rows, meta, options);
     buildTimestampSection(form, meta);
     container.appendChild(form);
+  }
+
+  let cartByCode = {};
+  let cartPaint = function () {};
+  let cartRefresh = function () {};
+  let cartSync = {};
+  let cartSyncReady = false;
+
+  function applyCartQty(itemCode, qty) {
+    const item = cartByCode[itemCode];
+    if (!item) return false;
+    item.qty = qty;
+    item.amount = (Number(item.rate) || 0) * qty;
+    cartPaint();
+    return true;
   }
 
   // The native indicator row is hidden in CSS; detail content is fully rebuilt above.
@@ -483,7 +506,18 @@
       $(".cart-container .cart-items tr[data-name]").each(function () {
         const $row = $(this);
         const code = $row.find(".cart-qty").attr("data-item-code");
-        decorateRow($row, byCode[code] || {});
+        const item = byCode[code];
+        decorateRow($row, item || {});
+        if (!item) return;
+        $row.find(".frc-line-total").text(money(item.amount));
+        const input = $row.find(".cart-qty");
+        if (
+          input.length &&
+          document.activeElement !== input[0] &&
+          String(input.val()) !== String(item.qty)
+        ) {
+          input.val(item.qty);
+        }
       });
       paintSummary(items);
     }
@@ -500,16 +534,98 @@
           items.forEach(function (item) {
             if (item.item_code) byCode[item.item_code] = item;
           });
+          cartByCode = byCode;
           paint();
         },
       });
     }
 
+    cartPaint = paint;
+    cartRefresh = refresh;
     refresh();
     const root = document.querySelector(".cart-container .cart-items");
     if (root && window.MutationObserver) {
       new MutationObserver(refresh).observe(root, { childList: true });
     }
+  }
+
+  function initCartSync() {
+    if (cartSyncReady) return;
+    cartSyncReady = true;
+    const shoppingCart = webshop.webshop.shopping_cart;
+    const nativeUpdate = shoppingCart.shopping_cart_update;
+    const nativeFreeze = shoppingCart.freeze;
+    let silent = false;
+
+    // The native freeze backdrop is a full-page dark flash on every qty click.
+    shoppingCart.freeze = function () {
+      if (!silent) return nativeFreeze.apply(this, arguments);
+    };
+
+    function runSilent(fn) {
+      silent = true;
+      try {
+        return fn();
+      } finally {
+        silent = false;
+      }
+    }
+
+    function run(state, itemCode) {
+      const next = state.pending;
+      if (!next) {
+        state.busy = false;
+        return;
+      }
+      state.pending = null;
+      state.busy = true;
+      try {
+        runSilent(function () {
+          shoppingCart.update_cart({
+            item_code: itemCode,
+            qty: next.qty,
+            additional_notes: next.notes,
+            with_items: 1,
+            callback: function (r) {
+              if (r && !r.exc && r.message) {
+                $(".cart-tax-items").html(r.message.total);
+                $(".payment-summary").html(r.message.taxes_and_totals);
+                clearApiCache();
+                if (!cartByCode[itemCode]) cartRefresh();
+              } else {
+                cartRefresh();
+              }
+              state.busy = false;
+              if (state.pending) run(state, itemCode);
+            },
+          });
+        });
+      } catch (e) {
+        state.busy = false;
+        cartRefresh();
+      }
+    }
+
+    // Replace the native full-table swap with an in-place qty update.
+    shoppingCart.shopping_cart_update = function (opts) {
+      if (window.location.pathname.replace(/\/$/, "") !== "/cart") {
+        return nativeUpdate.call(this, opts);
+      }
+      const qty = Number(opts.qty);
+      const itemCode = opts.item_code;
+      if (!(qty > 0)) {
+        const self = this;
+        return runSilent(function () {
+          return nativeUpdate.call(self, opts);
+        });
+      }
+
+      applyCartQty(itemCode, qty);
+      const state =
+        cartSync[itemCode] || (cartSync[itemCode] = { pending: null, busy: false });
+      state.pending = { qty: qty, notes: opts.additional_notes };
+      if (!state.busy) run(state, itemCode);
+    };
   }
 
   function initCart() {
@@ -520,6 +636,7 @@
       addStoreBar(container);
       addSummary(container);
     }
+    initCartSync();
     watchCart();
   }
 
@@ -527,8 +644,6 @@
     const price = card.querySelector(".product-price");
     const product = info && info.product_info;
     if (!product) return;
-    card._frcQty = Number(product.qty) || 0;
-    if (card._frcQty > 0) showCardQty(card, card._frcQty);
     if (!price || !product.price || !product.price.formatted_price_sales_uom) return;
     const first = price.firstChild;
     if (!first || first.nodeType !== Node.TEXT_NODE) return;
@@ -557,6 +672,7 @@
   }
 
   function observeSalesUomPrices() {
+    normalizeProductCards();
     if (!priceObserver && window.IntersectionObserver) {
       priceObserver = new IntersectionObserver(
         function (entries) {
@@ -609,14 +725,15 @@
     document
       .querySelectorAll("#products-grid-area .item-card, #products-list-area .list-row")
       .forEach(function (card) {
+        const available = !card.querySelector(".out-of-stock");
         const haystack = cardSearchText(card);
         const match =
           !tokens.length ||
           tokens.every(function (token) {
             return haystack.indexOf(token) >= 0;
           });
-        card.classList.toggle(SEARCH_HIDDEN, !match);
-        if (match) visible += 1;
+        card.classList.toggle(SEARCH_HIDDEN, !available || !match);
+        if (available && match) visible += 1;
       });
 
     const host = document.querySelector("#product-listing");
@@ -680,20 +797,76 @@
   function showCardQty(card, qty) {
     const indicator = card.querySelector(".cart-indicator");
     if (!indicator) return;
-    indicator.textContent = qty;
+    // Reassigning the same text node retriggers the #product-listing observer.
+    if (indicator.textContent.trim() !== String(qty)) indicator.textContent = qty;
     indicator.classList.remove("hidden");
   }
 
+  function cardAddButton(card) {
+    return card.querySelector(
+      ".btn-add-to-cart-list:not(.go-to-cart):not(.go-to-cart-grid)"
+    );
+  }
+
+  let cardQtyState = { ready: false, loading: false, map: {}, waiting: [] };
+
+  function applyCardQty(card) {
+    if (!cardQtyState.ready) return;
+    const button = cardAddButton(card);
+    const code = button && button.getAttribute("data-item-code");
+    if (!code) return;
+    card._frcQty = Number(cardQtyState.map[code] || 0);
+    const indicator = card.querySelector(".cart-indicator");
+    if (card._frcQty > 0) showCardQty(card, card._frcQty);
+    else if (indicator) indicator.classList.add("hidden");
+  }
+
+  function hydrateCardQtys(callback) {
+    if (callback) {
+      if (cardQtyState.ready) callback();
+      else cardQtyState.waiting.push(callback);
+    }
+    if (cardQtyState.ready || cardQtyState.loading) return;
+    cardQtyState.loading = true;
+    frappe.call({
+      method: "webshop.webshop.shopping_cart.cart.get_cart_quotation",
+      callback: function (r) {
+        const items = (r.message && r.message.doc && r.message.doc.items) || [];
+        cardQtyState.map = {};
+        items.forEach(function (item) {
+          if (item.item_code) cardQtyState.map[item.item_code] = Number(item.qty) || 0;
+        });
+        cardQtyState.ready = true;
+        cardQtyState.loading = false;
+        document
+          .querySelectorAll("#products-grid-area .item-card, #products-list-area .list-row")
+          .forEach(applyCardQty);
+        cardQtyState.waiting.splice(0).forEach(function (fn) {
+          fn();
+        });
+      },
+    });
+  }
+
+  function normalizeCardActions(card) {
+    const add = cardAddButton(card);
+    const go = card.querySelector(".go-to-cart, .go-to-cart-grid");
+    if (add) add.classList.remove("hidden");
+    if (go) go.classList.add("hidden");
+    applyCardQty(card);
+  }
+
+  function normalizeProductCards() {
+    document
+      .querySelectorAll("#products-grid-area .item-card, #products-list-area .list-row")
+      .forEach(normalizeCardActions);
+  }
+
   function markCardAdded(card, qty) {
-    card
-      .querySelectorAll(
-        ".btn-add-to-cart-list:not(.go-to-cart):not(.go-to-cart-grid)"
-      )
-      .forEach(function (button) {
-        button.classList.add("hidden");
-      });
+    const add = cardAddButton(card);
+    if (add) add.classList.remove("hidden");
     card.querySelectorAll(".go-to-cart, .go-to-cart-grid").forEach(function (button) {
-      button.classList.remove("hidden");
+      button.classList.add("hidden");
     });
     const action = card.querySelector(".cart-action-container");
     if (action) action.classList.add("d-flex");
@@ -701,16 +874,12 @@
   }
 
   function readCardQty(card, itemCode, callback) {
-    if (typeof card._frcQty === "number") return callback(card._frcQty);
-    frappe.call({
-      method: PRICE_METHOD,
-      args: { item_code: itemCode, skip_quotation_creation: 1 },
-      callback: function (r) {
-        const product = r && r.message && r.message.product_info;
-        if (!product) return callback(null);
-        card._frcQty = Number(product.qty) || 0;
-        callback(card._frcQty);
-      },
+    if (cardQtyState.ready && typeof card._frcQty === "number") {
+      return callback(card._frcQty);
+    }
+    hydrateCardQtys(function () {
+      card._frcQty = Number(cardQtyState.map[itemCode] || 0);
+      callback(card._frcQty);
     });
   }
 
@@ -721,6 +890,7 @@
       callback: function (r) {
         if (r && !r.exc) {
           card._frcQty = qty;
+          cardQtyState.map[itemCode] = qty;
           markCardAdded(card, qty);
           clearApiCache();
         }
@@ -730,7 +900,7 @@
   }
 
   function addCardQty(card) {
-    const button = card.querySelector(".btn-add-to-cart-list[data-item-code]");
+    const button = cardAddButton(card);
     const itemCode = button && button.getAttribute("data-item-code");
     if (!itemCode) return;
     card._frcQueue = (card._frcQueue || 0) + 1;
@@ -759,51 +929,42 @@
     document.addEventListener(
       "click",
       function (event) {
-        const addButton =
+        const card =
           event.target.closest &&
           event.target.closest(
-            ".btn-add-to-cart-list:not(.go-to-cart):not(.go-to-cart-grid)"
+            "#products-grid-area .item-card, #products-list-area .list-row"
           );
-        if (!addButton || addButton.classList.contains("hidden")) return;
-        const card =
-          addButton.closest &&
-          addButton.closest("#products-grid-area .item-card, #products-list-area .list-row");
-        if (card) card._frcQty = 1;
+        if (!card) return;
+        const addButton = event.target.closest(".btn-add-to-cart-list");
+        const isAdd =
+          addButton &&
+          !addButton.classList.contains("go-to-cart") &&
+          !addButton.classList.contains("go-to-cart-grid");
+        if (isAdd) {
+          event.preventDefault();
+          event.stopPropagation();
+          addCardQty(card);
+          return;
+        }
+        if (
+          event.target.closest(
+            ".like-action, .like-action-list, .cart-indicator, a[href='/cart'], .go-to-cart, .go-to-cart-grid"
+          )
+        ) {
+          return;
+        }
+        event.preventDefault();
+        addCardQty(card);
       },
       true
     );
-    document.addEventListener("click", function (event) {
-      const card =
-        event.target.closest &&
-        event.target.closest("#products-grid-area .item-card, #products-list-area .list-row");
-      if (!card) return;
-      const addButton = event.target.closest(".btn-add-to-cart-list");
-      if (addButton) {
-        if (
-          !addButton.classList.contains("go-to-cart") &&
-          !addButton.classList.contains("go-to-cart-grid") &&
-          !addButton.classList.contains("hidden")
-        ) {
-          card._frcQty = 1;
-        }
-        return;
-      }
-      if (
-        event.target.closest(
-          ".like-action, .like-action-list, .cart-indicator, a[href='/cart']"
-        )
-      ) {
-        return;
-      }
-      event.preventDefault();
-      addCardQty(card);
-    });
   }
 
   function watchProductPrices() {
     if (!/^\/all-products\/?$/.test(window.location.pathname)) return;
     initProductSearchFilter();
     initCardQty();
+    hydrateCardQtys();
     lazyLoadProductImages();
     observeSalesUomPrices();
     const root = document.querySelector("#product-listing");
@@ -830,20 +991,11 @@
     "Sales Invoice": "posting_date",
   };
 
-  function canReadPipeline() {
-    return frappe.user && frappe.user.has_role("Administrator");
-  }
-
-  function fetchRows(doctype, filters, fields, limit) {
+  function fetchPortalRows(doctype, names) {
     return new Promise(function (resolve) {
       frappe.call({
-        method: "frappe.client.get_list",
-        args: {
-          doctype: doctype,
-          filters: filters,
-          fields: fields,
-          limit_page_length: limit === undefined ? 1 : limit,
-        },
+        method: "frc_webshop.webshop_ui.get_webshop_transaction_meta",
+        args: { doctype: doctype, names: names },
         callback: function (r) {
           resolve(Array.isArray(r.message) ? r.message : []);
         },
@@ -858,22 +1010,6 @@
     if (!link) return "";
     const parts = link.getAttribute("href").split("/");
     return decodeURIComponent(parts[parts.length - 1]);
-  }
-
-  function pipelineFor(name) {
-    if (!canReadPipeline()) return Promise.resolve([true, false, false, false]);
-    return fetchRows("Sales Order", [
-      ["Sales Order Item", "prevdoc_docname", "=", name],
-    ]).then(function (orders) {
-      if (!orders.length) return [true, false, false, false];
-      const order = orders[0].name;
-      return Promise.all([
-        fetchRows("Sales Invoice", [["Sales Invoice Item", "sales_order", "=", order]]),
-        fetchRows("Delivery Note", [["Delivery Note Item", "against_sales_order", "=", order]]),
-      ]).then(function (results) {
-        return [true, true, results[0].length > 0, results[1].length > 0];
-      });
-    });
   }
 
   function stageMarkup(states) {
@@ -1108,22 +1244,22 @@
     }).filter(Boolean);
     if (!names.length) return;
 
-    // Draw the pipeline immediately; the async lookups only refine these states.
+    // Draw from the server row immediately; the endpoint only refines it.
     items.forEach(function (item) {
       const name = quoteNameFromLink(item.querySelector("a[href]"));
-      paintQuoteRow(item, name, {}, [true, false, false, false]);
+      const nativeStatus = item.querySelector(".list-item-status");
+      const status = nativeStatus ? nativeStatus.textContent.trim() : "";
+      paintQuoteRow(item, name, { status: status }, [true, status === "Ordered", false, false]);
     });
 
-    fetchRows("Quotation", [["name", "in", names]], [
-      "name", "status", "docstatus", "grand_total", "transaction_date",
-    ], 0).then(function (quotes) {
+    fetchPortalRows("Quotation", names).then(function (quotes) {
       const byName = {};
       quotes.forEach(function (quote) { byName[quote.name] = quote; });
       items.forEach(function (item) {
         const name = quoteNameFromLink(item.querySelector("a[href]"));
-        pipelineFor(name).then(function (states) {
-          paintQuoteRow(item, name, byName[name] || {}, states);
-        });
+        const quote = byName[name] || {};
+        const states = Array.isArray(quote.pipeline) ? quote.pipeline : [true, false, false, false];
+        paintQuoteRow(item, name, quote, states);
       });
     });
   }
@@ -1142,12 +1278,12 @@
     const options = { dateField: "posting_date", withPipeline: false };
     items.forEach(function (item) {
       const name = quoteNameFromLink(item.querySelector("a[href]"));
-      paintQuoteRow(item, name, {}, [], options);
+      const nativeStatus = item.querySelector(".list-item-status");
+      const status = nativeStatus ? nativeStatus.textContent.trim() : "";
+      paintQuoteRow(item, name, { status: status }, [], options);
     });
 
-    fetchRows("Sales Invoice", [["name", "in", names]], [
-      "name", "status", "docstatus", "grand_total", "posting_date",
-    ], 0).then(function (invoices) {
+    fetchPortalRows("Sales Invoice", names).then(function (invoices) {
       const byName = {};
       invoices.forEach(function (invoice) { byName[invoice.name] = invoice; });
       items.forEach(function (item) {
@@ -1169,6 +1305,17 @@
     if (meta.docstatus === 2) return "Invoice dibatalkan";
     if (Number(meta.outstanding_amount) > 0) return "Menunggu pembayaran";
     return "Invoice lunas";
+  }
+
+  function nextStepForSalesOrder(meta) {
+    if (!meta) return "Menunggu konfirmasi FRC";
+    if (meta.docstatus === 2) return "Sales Order dibatalkan";
+    const delivered = Number(meta.per_delivered) || 0;
+    const billed = Number(meta.per_billed) || 0;
+    if (delivered >= 100 && billed >= 100) return "Selesai";
+    if (delivered < 100 && billed < 100) return "Menunggu pengiriman dan penagihan";
+    if (delivered < 100) return "Menunggu pengiriman";
+    return "Menunggu penagihan";
   }
 
   function placeDetailStatus() {
@@ -1218,6 +1365,29 @@
     });
   }
 
+  function initSalesOrderDetail() {
+    const match = window.location.pathname.match(/^\/orders\/([^/]+)\/?$/);
+    if (!match) return;
+    placeDetailStatus();
+    const container = document.querySelector(".order-container");
+    if (container) container.classList.add(SHOP_CLASS);
+    const name = decodeURIComponent(match[1]);
+    frappe.call({
+      method: "frc_webshop.webshop_ui.get_webshop_item_uoms",
+      args: { doctype: "Sales Order", name: name },
+      callback: function (r) {
+        if (!r.message || !Array.isArray(r.message.items)) return;
+        buildDetailForm(r.message.items, r.message.meta, name, {
+          backHref: "/orders",
+          backText: "← Kembali ke Daftar Order",
+          nextStep: nextStepForSalesOrder,
+          showProgress: true,
+          totalLabel: "Total pesanan",
+        });
+      },
+    });
+  }
+
   setDefaultProductView();
 
   frappe.ready(function () {
@@ -1225,13 +1395,13 @@
     addProductsLink();
     addSidebarTooltips();
     initShellToggle();
-    redirectLoginToStorefront();
     addBottomNav();
 
     if ($(".cart-container").length) initCart();
     else if ($(".order-container").length) {
       initQuotation();
       initInvoiceDetail();
+      initSalesOrderDetail();
     }
     initListFilters();
     initQuoteList();

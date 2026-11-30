@@ -16,14 +16,35 @@ add_to_apps_screen = [
 	},
 ]
 
-before_request = ["frc_webshop.webshop_shell.allow_admin_invoice_detail"]
+before_request = [
+	"frc_webshop.webshop_shell.allow_admin_invoice_detail",
+	"frc_webshop.webshop_shell.redirect_frc_from_desk",
+]
 
-web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=47"
-web_include_js = "/assets/frc_webshop/js/frc-webshop.js?v=47"
+doc_events = {
+	"Quotation": {
+		"before_submit": "frc_webshop.checkout.validate_shopping_cart_quotation"
+	},
+	"Sales Order": {
+		"before_insert": "frc_webshop.sales_order.default_delivery_date"
+	},
+}
+
+override_whitelisted_methods = {
+	"webshop.webshop.shopping_cart.cart.place_order": "frc_webshop.checkout.place_order",
+}
+
+web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=53"
+web_include_js = "/assets/frc_webshop/js/frc-webshop.js?v=53"
+
+get_website_user_home_page = [
+	"frc_webshop.webshop_shell.get_website_user_home_page"
+]
 
 update_website_context = [
 	"frc_webshop.webshop_shell.enable_portal_sidebar",
 	"frc_webshop.webshop_shell.close_orders_route",
+	"frc_webshop.webshop_shell.hide_order_pay_button",
 ]
 
 page_renderer = [

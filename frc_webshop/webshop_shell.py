@@ -10,6 +10,22 @@ def is_frc_admin(user=None):
 	return user == "Administrator" or "System Manager" in frappe.get_roles(user)
 
 
+def is_frc_customer(user=None, doctype="Sales Order"):
+	user = user or frappe.session.user
+	if user == "Guest":
+		return False
+
+	from erpnext.controllers.website_list_for_contact import get_customers_suppliers
+
+	customers = get_customers_suppliers(doctype, user)[0] or []
+	return bool(
+		customers
+		and frappe.db.exists(
+			"Customer", {"name": ["in", customers], "customer_name": ["like", "%(FRC)%"]}
+		)
+	)
+
+
 def allow_admin_invoice_detail():
 	"""Webshop's order page only checks customer links; admins use role permission."""
 	from erpnext.controllers import website_list_for_contact
@@ -21,7 +37,7 @@ def allow_admin_invoice_detail():
 	def has_website_permission(doc, ptype, user, verbose=False):
 		if (
 			doc is not None
-			and getattr(doc, "doctype", None) == "Sales Invoice"
+			and getattr(doc, "doctype", None) in ("Sales Invoice", "Sales Order")
 			and is_frc_admin(user)
 		):
 			return doc.has_permission(ptype, user=user)
@@ -37,13 +53,56 @@ def enable_portal_sidebar(context):
 		return {"show_sidebar": True}
 
 
+def is_frc_portal_user(user):
+	customer = frappe.db.get_value(
+		"Portal User", {"user": user, "parenttype": "Customer"}, "parent"
+	)
+	if not customer:
+		return False
+	customer_name = frappe.db.get_value("Customer", customer, "customer_name") or ""
+	return customer_name.endswith("(FRC)")
+
+
+def get_website_user_home_page(user):
+	return REDIRECT_HOME if is_frc_portal_user(user) else None
+
+
+def redirect_frc_from_desk():
+	"""Keep FRC portal users out of /desk and /app, even when login targets /desk."""
+	request = getattr(frappe.local, "request", None)
+	path = getattr(request, "path", "") or ""
+	if getattr(request, "method", "") != "GET":
+		return
+	if not (path in ("/desk", "/app") or path.startswith(("/desk/", "/app/"))):
+		return
+
+	user = frappe.session.user
+	if user == "Guest" or frappe.db.get_value("User", user, "user_type") != "Website User":
+		return
+	if not is_frc_portal_user(user):
+		return
+
+	frappe.local.flags.redirect_location = REDIRECT_HOME
+	raise frappe.Redirect
+
+
+def hide_order_pay_button(context):
+	"""Keep FRC Sales Orders read-only; admins keep their portal actions."""
+	path = getattr(frappe.local, "path", "") or ""
+	if (path == "orders" or path.startswith("orders/")) and not is_frc_admin():
+		context["show_pay_button"] = False
+
+
 def close_orders_route(context):
-	"""Hide Orders from the portal sidebar; the route renderer blocks its URL."""
+	"""Hide Orders from non-FRC users; FRC and admins keep their order history."""
 	items = context.get("sidebar_items")
-	if items:
-		context["sidebar_items"] = [
-			item for item in items if item.get("route", "").rstrip("/") != "/orders"
-		]
+	if not items:
+		return
+	if is_frc_admin() or is_frc_customer():
+		return
+	context["sidebar_items"] = [
+		item for item in items if item.get("route", "").rstrip("/") != "/orders"
+	]
 
 
 class StorefrontLoginRedirect(RedirectPage):
@@ -63,7 +122,7 @@ class StorefrontLoginRedirect(RedirectPage):
 
 
 class OrdersAccessRedirect(RedirectPage):
-	"""Hide the Orders route for everyone."""
+	"""Allow read-only Orders for FRC and admins; hide the route for everyone else."""
 
 	def __init__(self, path=None, http_status_code=None):
 		path = (getattr(frappe.local, "path", "") or path or "").strip("/")
@@ -71,7 +130,10 @@ class OrdersAccessRedirect(RedirectPage):
 		self.blocked = path == "orders" or path.startswith("orders/")
 
 	def can_render(self):
-		return self.blocked
+		return self.blocked and not self.has_access()
+
+	def has_access(self):
+		return is_frc_admin() or is_frc_customer()
 
 	def render(self):
 		frappe.flags.redirect_location = REDIRECT_HOME
@@ -92,20 +154,7 @@ class InvoiceAccessRedirect(RedirectPage):
 	def has_access(self):
 		if is_frc_admin():
 			return True
-
-		user = frappe.session.user
-		if user == "Guest":
-			return False
-
-		from erpnext.controllers.website_list_for_contact import get_customers_suppliers
-
-		customers = get_customers_suppliers("Sales Invoice", user)[0] or []
-		return bool(
-			customers
-			and frappe.db.exists(
-				"Customer", {"name": ["in", customers], "customer_name": ["like", "%(FRC)%"]}
-			)
-		)
+		return is_frc_customer(doctype="Sales Invoice")
 
 	def render(self):
 		frappe.flags.redirect_location = REDIRECT_HOME

@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -71,11 +74,41 @@ class TestWebshopUI(IntegrationTestCase):
         method = frappe.get_attr(ENDPOINT)
         self.assertIn("POST", frappe.allowed_http_methods_for_whitelisted_func[method])
 
-    def test_rejects_non_quotation_doctype(self):
+    def test_webshop_list_meta_scopes_customer_quotations(self):
+        from frc_webshop.webshop_ui import get_webshop_transaction_meta
+
+        original_user = frappe.session.user
+        frappe.clear_messages()
+        try:
+            frappe.set_user("frc260170@erp.local")
+            rows = get_webshop_transaction_meta(
+                "Quotation",
+                ["SAL-QTN-2026-00009", "SAL-QTN-2026-00008"],
+            )
+        finally:
+            frappe.set_user(original_user)
+
+        self.assertEqual([row["name"] for row in rows], ["SAL-QTN-2026-00009"])
+        self.assertIn("grand_total", rows[0])
+        self.assertIn("transaction_date", rows[0])
+        self.assertEqual(rows[0]["pipeline"], [True, True, False, False])
+        self.assertEqual(frappe.message_log, [])
+
+    def test_quotation_list_uses_website_scoped_rows(self):
+        js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
+        with open(js_path, encoding="utf-8") as js_file:
+            js = js_file.read()
+
+        self.assertIn("function fetchPortalRows(", js)
+        self.assertIn("get_webshop_transaction_meta", js)
+        self.assertNotIn('fetchRows("Quotation", [["name", "in", names]]', js)
+        self.assertNotIn('fetchRows("Sales Invoice", [["name", "in", names]]', js)
+
+    def test_rejects_non_portal_doctype(self):
         with self.assertRaises(frappe.PermissionError):
             frappe.call(
                 ENDPOINT,
-                doctype="Sales Order",
+                doctype="Delivery Note",
                 name="SORD-JURI-261123001",
             )
 
@@ -148,7 +181,8 @@ class TestWebshopUI(IntegrationTestCase):
         )
         self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr))", css)
         self.assertIn('localStorage.setItem("product_view", "Grid View")', js)
-        self.assertIn('[data-section="shipping-address"],', css)
+        # The address panel must stay visible; checkout rejects carts without one.
+        self.assertNotIn('[data-section="shipping-address"],', css)
         self.assertNotIn("addAddressHint", js)
 
     def test_storefront_assets_are_cache_busted(self):
@@ -208,6 +242,38 @@ class TestWebshopUI(IntegrationTestCase):
         self.assertIn("function markCardAdded(", js)
         self.assertIn("_frcQty", js)
         self.assertIn("update_cart", js)
+
+    def test_all_products_keeps_one_add_action_and_hides_out_of_stock(self):
+        js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
+        css_path = frappe.get_app_path("frc_webshop", "public", "css", "frc-webshop.css")
+        with open(js_path, encoding="utf-8") as js_file:
+            js = js_file.read()
+        with open(css_path, encoding="utf-8") as css_file:
+            css = css_file.read()
+
+        self.assertIn("function normalizeProductCards(", js)
+        self.assertIn("function cardAddButton(", js)
+        self.assertIn('if (add) add.classList.remove("hidden")', js)
+        self.assertIn('if (go) go.classList.add("hidden")', js)
+        self.assertIn("function hydrateCardQtys(", js)
+        self.assertNotIn("card._frcQty = Number(product.qty)", js)
+        self.assertIn('const available = !card.querySelector(".out-of-stock")', js)
+        self.assertIn("card.classList.toggle(SEARCH_HIDDEN, !available || !match)", js)
+        self.assertIn(".item-card:has(.out-of-stock)", css)
+        self.assertIn("display: inline-flex !important;", css)
+
+    def test_cart_qty_updates_stay_in_place_without_freeze_overlay(self):
+        js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
+        with open(js_path, encoding="utf-8") as js_file:
+            js = js_file.read()
+
+        self.assertIn("function initCartSync(", js)
+        self.assertIn("shoppingCart.shopping_cart_update = function", js)
+        self.assertIn("applyCartQty(itemCode, qty)", js)
+        self.assertIn("function runSilent(", js)
+        self.assertIn('$(".cart-tax-items").html(r.message.total)', js)
+        self.assertIn('$(".payment-summary").html(r.message.taxes_and_totals)', js)
+        self.assertNotIn('$(".cart-items").html(r.message.items)', js)
 
     def test_storefront_items_are_published(self):
         from frc_webshop.setup.publish_storefront_items import (
@@ -269,17 +335,11 @@ class TestWebshopUI(IntegrationTestCase):
             css = css_file.read()
 
         self.assertIn('data-doctype="Quotation"', js)
-        self.assertIn("frappe.client.get_list", js)
-        self.assertIn('["Sales Order Item", "prevdoc_docname"', js)
-        self.assertIn('["Delivery Note Item", "against_sales_order"', js)
-        self.assertIn('["Sales Invoice Item", "sales_order"', js)
+        self.assertNotIn("frappe.client.get_list", js)
+        self.assertIn("quote.pipeline", js)
         self.assertIn(
             'const STAGE_LABELS = ["Quotation", "Sales Order", "Invoice", "Delivery"];',
             js,
-        )
-        self.assertLess(
-            js.index('fetchRows("Sales Invoice", [["Sales Invoice Item"'),
-            js.index('fetchRows("Delivery Note", [["Delivery Note Item"'),
         )
         self.assertIn("frc-pipeline", js)
         self.assertIn(".web-list-item", css)
@@ -438,14 +498,32 @@ class TestWebshopUI(IntegrationTestCase):
         nav = js.split("function addBottomNav() {", 1)[1].split("\n  }", 1)[0]
         self.assertIn('document.body.dataset.path === "login"', nav)
 
-    def test_login_redirects_to_storefront(self):
+    def test_login_page_does_not_force_storefront_redirect(self):
         js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
         with open(js_path, encoding="utf-8") as js_file:
             js = js_file.read()
 
-        self.assertIn("function redirectLoginToStorefront", js)
-        self.assertIn('url.searchParams.set("redirect-to", "/all-products")', js)
-        self.assertIn("window.history.replaceState", js)
+        self.assertNotIn("redirectLoginToStorefront", js)
+        self.assertNotIn('url.searchParams.set("redirect-to", "/all-products")', js)
+
+    def test_home_page_is_role_scoped(self):
+        from frappe.website.utils import get_home_page
+
+        from frc_webshop.webshop_shell import is_frc_portal_user
+
+        original_user = frappe.session.user
+        try:
+            frappe.set_user("frc260158@erp.local")
+            frappe.cache.delete_key("home_page")
+            self.assertTrue(is_frc_portal_user("frc260158@erp.local"))
+            self.assertEqual(get_home_page(), "all-products")
+
+            frappe.set_user("administrator@ropi.com")
+            frappe.cache.delete_key("home_page")
+            self.assertFalse(is_frc_portal_user("administrator@ropi.com"))
+            self.assertNotEqual(get_home_page(), "all-products")
+        finally:
+            frappe.set_user(original_user)
 
     def test_bottom_nav_defeats_core_web_sidebar_positioning(self):
         css_path = frappe.get_app_path("frc_webshop", "public", "css", "frc-webshop.css")
@@ -472,8 +550,10 @@ class TestWebshopUI(IntegrationTestCase):
         self.assertIn("list-unstyled", nav)
         self.assertIn("BOTTOM_NAV_ROUTES", js)
         routes = js.split("const BOTTOM_NAV_ROUTES = [", 1)[1].split("];", 1)[0]
-        for route in ("/cart", "/all-products", "/quotations"):
+        for route in ("/cart", "/all-products", "/quotations", "/orders"):
             self.assertIn('"' + route + '"', routes)
+        self.assertLess(routes.index('"/cart"'), routes.index('"/orders"'))
+        self.assertLess(routes.index('"/orders"'), routes.index('"/quotations"'))
 
     def test_mobile_product_list_view_is_a_clean_card(self):
         js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
@@ -909,9 +989,9 @@ class TestWebshopUI(IntegrationTestCase):
         with open(js_path, encoding="utf-8") as js_file:
             js = js_file.read()
 
-        immediate = js.index("paintQuoteRow(item, name, {},")
-        self.assertLess(immediate, js.index('fetchRows("Quotation"'))
-        self.assertIn("[true, false, false, false]", js)
+        immediate = js.index("paintQuoteRow(item, name, { status: status },")
+        self.assertLess(immediate, js.index('fetchPortalRows("Quotation"'))
+        self.assertIn('status === "Ordered"', js)
 
     def test_collapsed_sidebar_keeps_icon_rail_visible(self):
         css_path = frappe.get_app_path("frc_webshop", "public", "css", "frc-webshop.css")
@@ -985,7 +1065,7 @@ class TestWebshopUI(IntegrationTestCase):
         finally:
             frappe.set_user(original_user)
 
-    def test_orders_are_hidden_from_sidebar_and_redirected(self):
+    def test_orders_are_read_only_for_frc_customers(self):
         self.assertIn(
             "frc_webshop.webshop_shell.close_orders_route",
             frappe.get_hooks("update_website_context"),
@@ -996,6 +1076,7 @@ class TestWebshopUI(IntegrationTestCase):
         )
         close_route = frappe.get_attr("frc_webshop.webshop_shell.close_orders_route")
         renderer = frappe.get_attr("frc_webshop.webshop_shell.OrdersAccessRedirect")
+        original_user = frappe.session.user
         original_path = getattr(frappe.local, "path", None)
         original_redirect = getattr(frappe.flags, "redirect_location", None)
         try:
@@ -1005,29 +1086,89 @@ class TestWebshopUI(IntegrationTestCase):
                     {"route": "/all-products", "title": "All Products"},
                 ]
             }
-            frappe.local.path = "all-products"
+            frappe.set_user("frc260158@erp.local")
             close_route(context)
             self.assertEqual(
                 [item["route"] for item in context["sidebar_items"]],
-                ["/all-products"],
+                ["/orders", "/all-products"],
             )
+            self.assertFalse(renderer("orders").can_render())
+            self.assertFalse(renderer("orders/SORD-JURI-261121003").can_render())
 
-            for route in ("orders", "orders/SAL-ORD-00001"):
-                frappe.local.path = route
-                frappe.flags.redirect_location = None
-                self.assertTrue(renderer(route).can_render())
-                response = renderer(route).render()
-                self.assertEqual(response.status_code, 302)
-                self.assertEqual(frappe.flags.redirect_location, "/all-products")
-                self.assertTrue(response.headers["Location"].endswith("/all-products"))
+            frappe.set_user("Administrator")
+            self.assertFalse(renderer("orders").can_render())
+
+            frappe.set_user("Guest")
+            response = renderer("orders").render()
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(frappe.flags.redirect_location, "/all-products")
+
+            frappe.set_user("frc260158@erp.local")
+            with patch(
+                "erpnext.controllers.website_list_for_contact.get_customers_suppliers",
+                return_value=(["RS MUHAMMADIYAH BABAT LAMONGAN"], []),
+            ):
+                self.assertTrue(renderer("orders").can_render())
+                context = {
+                    "sidebar_items": [
+                        {"route": "/orders", "title": "Orders"},
+                        {"route": "/all-products", "title": "All Products"},
+                    ]
+                }
+                close_route(context)
+                self.assertEqual(
+                    [item["route"] for item in context["sidebar_items"]],
+                    ["/all-products"],
+                )
 
             frappe.local.path = "quotations"
-            frappe.flags.redirect_location = None
             self.assertIsNone(close_route({}))
             self.assertFalse(renderer("Quotation").can_render())
         finally:
+            frappe.set_user(original_user)
             frappe.local.path = original_path
             frappe.flags.redirect_location = original_redirect
+
+    def test_admin_can_read_sales_order_portal_detail(self):
+        from frc_webshop.webshop_shell import allow_admin_invoice_detail
+
+        allow_admin_invoice_detail()
+        order = frappe.get_doc("Sales Order", "SORD-JURI-261121003")
+        self.assertTrue(frappe.has_website_permission(order, user="Administrator"))
+
+    def test_order_detail_hides_pay_button(self):
+        self.assertIn(
+            "frc_webshop.webshop_shell.hide_order_pay_button",
+            frappe.get_hooks("update_website_context"),
+        )
+        hide = frappe.get_attr("frc_webshop.webshop_shell.hide_order_pay_button")
+        original_path = getattr(frappe.local, "path", None)
+        try:
+            frappe.local.path = "orders/SORD-JURI-261121003"
+            context = {"show_pay_button": True}
+            hide(context)
+            self.assertFalse(context["show_pay_button"])
+
+            frappe.local.path = "quotations"
+            context = {"show_pay_button": True}
+            hide(context)
+            self.assertTrue(context["show_pay_button"])
+        finally:
+            frappe.local.path = original_path
+
+    def test_customer_sales_order_website_permission_stays_scoped(self):
+        from frc_webshop.webshop_shell import allow_admin_invoice_detail
+
+        allow_admin_invoice_detail()
+        original_user = frappe.session.user
+        try:
+            frappe.set_user("frc260158@erp.local")
+            own = frappe.get_doc("Sales Order", "SORD-JURI-261121003")
+            foreign = frappe.get_doc("Sales Order", "SORD-JURI-261123001")
+            self.assertTrue(frappe.has_website_permission(own))
+            self.assertFalse(frappe.has_website_permission(foreign))
+        finally:
+            frappe.set_user(original_user)
 
     def test_invoices_require_frc_customer(self):
         hook = "frc_webshop.webshop_shell.InvoiceAccessRedirect"
@@ -1081,6 +1222,44 @@ class TestWebshopUI(IntegrationTestCase):
         finally:
             frappe.set_user(original_user)
             frappe.local.path = original_path
+            frappe.flags.redirect_location = original_redirect
+
+    def test_frc_desk_redirects_to_storefront(self):
+        self.assertIn(
+            "frc_webshop.webshop_shell.redirect_frc_from_desk",
+            frappe.get_hooks("before_request"),
+        )
+        from frc_webshop.webshop_shell import redirect_frc_from_desk
+
+        original_user = frappe.session.user
+        original_request = getattr(frappe.local, "request", None)
+        original_redirect = getattr(frappe.flags, "redirect_location", None)
+        try:
+            frappe.set_user("frc260158@erp.local")
+            for path in ("/desk", "/app", "/app/sales-order"):
+                frappe.local.request = SimpleNamespace(method="GET", path=path)
+                with self.assertRaises(frappe.Redirect):
+                    redirect_frc_from_desk()
+                self.assertEqual(frappe.flags.redirect_location, "/all-products")
+                frappe.flags.redirect_location = original_redirect
+
+            frappe.local.request = SimpleNamespace(method="POST", path="/desk")
+            self.assertIsNone(redirect_frc_from_desk())
+
+            frappe.set_user("Administrator")
+            frappe.local.request = SimpleNamespace(method="GET", path="/desk")
+            self.assertIsNone(redirect_frc_from_desk())
+
+            frappe.set_user("Guest")
+            frappe.local.request = SimpleNamespace(method="GET", path="/desk")
+            self.assertIsNone(redirect_frc_from_desk())
+
+            frappe.set_user("frc260158@erp.local")
+            frappe.local.request = SimpleNamespace(method="GET", path="/all-products")
+            self.assertIsNone(redirect_frc_from_desk())
+        finally:
+            frappe.set_user(original_user)
+            frappe.local.request = original_request
             frappe.flags.redirect_location = original_redirect
 
     def test_quotation_detail_has_status_and_next_step_without_receipts(self):
@@ -1274,4 +1453,98 @@ class TestWebshopUI(IntegrationTestCase):
 
         for href in ("/project", "/rfq", "/material-requests"):
             self.assertIn('a[href="' + href + '"],', css)
+
+    def test_checkout_hooks_are_registered(self):
+        events = frappe.get_hooks("doc_events")
+        self.assertIn(
+            "frc_webshop.checkout.validate_shopping_cart_quotation",
+            str(events.get("Quotation", {}).get("before_submit")),
+        )
+        self.assertIn(
+            "frc_webshop.sales_order.default_delivery_date",
+            str(events.get("Sales Order", {}).get("before_insert")),
+        )
+        overrides = frappe.get_hooks("override_whitelisted_methods")
+        self.assertIn(
+            "frc_webshop.checkout.place_order",
+            str(overrides.get("webshop.webshop.shopping_cart.cart.place_order")),
+        )
+
+    def test_restore_home_page_patch_keeps_other_role_home(self):
+        from frc_webshop.patches import restore_website_home_page
+
+        with (
+            patch.object(restore_website_home_page.frappe.db, "exists", return_value=True),
+            patch.object(
+                restore_website_home_page.frappe.db,
+                "get_value",
+                return_value="/custom-home",
+            ),
+            patch.object(restore_website_home_page.frappe.db, "set_value") as set_value,
+            patch.object(
+                restore_website_home_page.frappe.db,
+                "get_single_value",
+                return_value=None,
+            ),
+            patch.object(restore_website_home_page.frappe, "clear_cache"),
+        ):
+            restore_website_home_page.execute()
+        set_value.assert_not_called()
+
+    def test_restore_home_page_patch_clears_forced_storefront_home(self):
+        from frc_webshop.patches import restore_website_home_page
+
+        with (
+            patch.object(restore_website_home_page.frappe.db, "exists", return_value=True),
+            patch.object(
+                restore_website_home_page.frappe.db,
+                "get_value",
+                return_value="/all-products",
+            ),
+            patch.object(restore_website_home_page.frappe.db, "set_value") as set_value,
+            patch.object(
+                restore_website_home_page.frappe.db,
+                "get_single_value",
+                return_value=None,
+            ),
+            patch.object(restore_website_home_page.frappe, "clear_cache"),
+        ):
+            restore_website_home_page.execute()
+        set_value.assert_called_once_with("Role", "Customer", "home_page", "")
+
+    def test_enable_checkout_patch_requires_existing_gateway(self):
+        from frc_webshop.patches import enable_checkout
+
+        settings = SimpleNamespace(
+            enable_checkout=0,
+            payment_gateway_account="Manual - IDR - JURI",
+        )
+        with (
+            patch.object(enable_checkout.frappe, "get_doc", return_value=settings),
+            patch.object(enable_checkout.frappe.db, "exists", return_value=True),
+            patch.object(enable_checkout.frappe.db, "set_single_value") as set_value,
+        ):
+            enable_checkout.execute()
+        set_value.assert_called_once_with("Webshop Settings", "enable_checkout", 1)
+
+    def test_enable_checkout_patch_does_not_create_gateway(self):
+        from frc_webshop.patches import enable_checkout
+
+        settings = SimpleNamespace(
+            enable_checkout=0,
+            payment_gateway_account=None,
+            company="Test Company",
+        )
+        get_doc = MagicMock(return_value=settings)
+        with (
+            patch.object(enable_checkout.frappe, "get_doc", get_doc),
+            patch.object(enable_checkout.frappe.db, "exists", return_value=False),
+            patch.object(enable_checkout.frappe.db, "get_value", return_value="Bank"),
+            patch.object(enable_checkout.frappe.db, "set_single_value") as set_value,
+            patch.object(enable_checkout.frappe, "log_error") as log_error,
+        ):
+            enable_checkout.execute()
+        get_doc.assert_called_once_with("Webshop Settings")
+        set_value.assert_not_called()
+        log_error.assert_called_once()
 

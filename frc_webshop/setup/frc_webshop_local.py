@@ -15,14 +15,14 @@ SITE = "erp.localhost"
 COMPANY = "PT. JUARA ROTI INDONESIA"
 FRC_GROUP = "Outlet Franchise"
 POLICY_FIELD = "custom_payment_release_policy"
-FULL_PAYMENT = "Full Payment"
+INVOICE_CREATED = "Invoice Created"
 LEGACY = "Legacy (No Gate)"
 PRICE_LIST = "Harga Outlet"
+PAYMENT_GATEWAY = "Manual"
+HOME_PAGE = "/all-products"
 WEB_ITEMS = {
-	"PJO2601": "Gudang Barang Jadi - JURI",
 	"PJ260010": "Gudang Barang Jadi - JURI",
 }
-DRY_PRICE = 25000.0
 PASSWORD_ENV = "W55_FRC_PASSWORD"
 
 
@@ -37,24 +37,25 @@ def setup(password: str | None = None) -> dict:
 	settings.update(
 		{
 			"enabled": 1,
-			"enable_checkout": 0,
+			"enable_checkout": 1,
 			"save_quotations_as_draft": 0,
 			"price_list": PRICE_LIST,
 			"company": COMPANY,
 		}
 	)
+	settings.payment_gateway_account = _ensure_payment_gateway_account(settings)
 	settings.flags.ignore_permissions = True
 	settings.save()
 
 	frcs = _frc_customers()
 	for customer in frcs:
-		frappe.db.set_value("Customer", customer["name"], POLICY_FIELD, FULL_PAYMENT)
+		_ensure_policy(customer["name"])
 		email = _email(customer["name"])
 		_ensure_user(email, _first_name(customer["customer_name"]), password)
 		_ensure_contact(email, _first_name(customer["customer_name"]), customer["name"])
 		_ensure_portal_user(customer["name"], email)
+	_ensure_customer_home_page()
 	_publish_items()
-	_ensure_dry_price()
 	frappe.db.commit()
 	return {"frc_customers": len(frcs), "web_items": len(WEB_ITEMS)}
 
@@ -76,10 +77,6 @@ def teardown() -> dict:
 	for item_code in WEB_ITEMS:
 		for name in frappe.get_all("Website Item", filters={"item_code": item_code}, pluck="name"):
 			frappe.delete_doc("Website Item", name, force=True, ignore_permissions=True)
-	for name in frappe.get_all(
-		"Item Price", filters={"item_code": "PJO2601", "price_list": PRICE_LIST}, pluck="name"
-	):
-		frappe.delete_doc("Item Price", name, force=True, ignore_permissions=True)
 	settings = frappe.get_doc("Webshop Settings")
 	settings.update({"enabled": 0, "price_list": None})
 	settings.flags.ignore_permissions = True
@@ -203,14 +200,64 @@ def _publish_items() -> None:
 		).insert(ignore_permissions=True)
 
 
-def _ensure_dry_price() -> None:
-	if frappe.db.exists("Item Price", {"item_code": "PJO2601", "price_list": PRICE_LIST}):
-		return
-	frappe.get_doc(
-		{
-			"doctype": "Item Price",
-			"item_code": "PJO2601",
-			"price_list": PRICE_LIST,
-			"price_list_rate": DRY_PRICE,
-		}
-	).insert(ignore_permissions=True)
+def _ensure_policy(customer_name: str) -> None:
+	current = frappe.db.get_value("Customer", customer_name, POLICY_FIELD)
+	if current in (None, "", "Full Payment"):
+		frappe.db.set_value("Customer", customer_name, POLICY_FIELD, INVOICE_CREATED)
+
+
+def _ensure_customer_home_page() -> None:
+	if frappe.db.get_value("Role", "Customer", "home_page") == HOME_PAGE:
+		frappe.db.set_value("Role", "Customer", "home_page", "")
+	if frappe.db.get_single_value("Website Settings", "home_page") == HOME_PAGE:
+		frappe.db.set_single_value("Website Settings", "home_page", "")
+
+
+def _ensure_payment_gateway_account(settings) -> str | None:
+	if settings.payment_gateway_account and frappe.db.exists(
+		"Payment Gateway Account", settings.payment_gateway_account
+	):
+		return settings.payment_gateway_account
+	company = settings.company
+	if not company:
+		return None
+
+	gateway = frappe.db.get_value("Payment Gateway", {"gateway": PAYMENT_GATEWAY}, "name")
+	if not gateway:
+		gateway = frappe.get_doc(
+			{"doctype": "Payment Gateway", "gateway": PAYMENT_GATEWAY}
+		).insert(ignore_permissions=True).name
+
+	account = frappe.db.get_value(
+		"Payment Gateway Account",
+		{"company": company, "payment_gateway": gateway, "is_default": 1},
+		"name",
+	)
+	if account:
+		return account
+
+	bank = frappe.db.get_value(
+		"Account",
+		{"company": company, "account_type": "Bank", "is_group": 0, "account_currency": "IDR"},
+		"name",
+	)
+	if not bank:
+		bank = frappe.db.get_value(
+			"Account", {"company": company, "account_type": "Cash", "is_group": 0}, "name"
+		)
+	if not bank:
+		return None
+
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Payment Gateway Account",
+				"payment_gateway": gateway,
+				"payment_account": bank,
+				"company": company,
+				"is_default": 1,
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
