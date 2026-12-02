@@ -7,6 +7,7 @@
   const SEARCH_HIDDEN = "frc-search-hidden";
   const SEARCH_EMPTY = "frc-search-empty";
   const PRICE_METHOD = "webshop.webshop.shopping_cart.product_info.get_product_info_for_website";
+  const SOURCE_WAREHOUSE_METHOD = "frc_webshop.checkout.get_frc_source_warehouses";
 
   // Cache the two product APIs for a minute so returning to All Products paints instantly.
   const CACHE_VERSION =
@@ -628,6 +629,171 @@
     };
   }
 
+  let sourcePickerReady = false;
+  let placeOrderSourceReady = false;
+
+  function selectedSourceWarehouse() {
+    const checked = document.querySelector(
+      'input[name="frc-source-warehouse-choice"]:checked'
+    );
+    return checked ? checked.value : "auto";
+  }
+
+  function initSourceWarehousePicker() {
+    if (sourcePickerReady || document.querySelector(".frc-source-warehouse")) return;
+    sourcePickerReady = true;
+    frappe.call({
+      method: SOURCE_WAREHOUSE_METHOD,
+      callback: function (r) {
+        const warehouses = Array.isArray(r.message) ? r.message : [];
+        if (!warehouses.length) return;
+        const place = document.querySelector(".place-order");
+        if (!place || !place.parentNode) return;
+
+        const field = document.createElement("div");
+        field.className = "form-group frc-source-warehouse";
+
+        const summary = document.createElement("div");
+        summary.className = "frc-source-summary";
+        const caption = document.createElement("span");
+        caption.className = "frc-source-label";
+        caption.textContent = "Sumber Gudang";
+        const value = document.createElement("strong");
+        value.className = "frc-source-value";
+        value.id = "frc-source-warehouse-value";
+        value.setAttribute("aria-live", "polite");
+        value.textContent = "Otomatis";
+        summary.appendChild(caption);
+        summary.appendChild(value);
+
+        const help = document.createElement("p");
+        help.className = "help-box small text-muted";
+        help.id = "frc-source-warehouse-help";
+        help.textContent = "Otomatis memilih gudang FRC yang stoknya cukup.";
+
+        field.appendChild(summary);
+        field.appendChild(help);
+
+        if (warehouses.length > 1) {
+          const change = document.createElement("button");
+          change.type = "button";
+          change.className = "frc-source-change";
+          change.textContent = "Ubah";
+          change.setAttribute("aria-expanded", "false");
+          change.setAttribute("aria-controls", "frc-source-warehouse-options");
+          summary.appendChild(change);
+
+          const options = document.createElement("div");
+          options.className = "frc-source-options";
+          options.id = "frc-source-warehouse-options";
+          options.hidden = true;
+          options.setAttribute("role", "radiogroup");
+          options.setAttribute("aria-label", "Pilih sumber gudang");
+
+          function addOption(optionValue, title, note, checked) {
+            const label = document.createElement("label");
+            label.className = "frc-source-option";
+            const input = document.createElement("input");
+            input.type = "radio";
+            input.name = "frc-source-warehouse-choice";
+            input.value = optionValue;
+            input.checked = checked;
+            const body = document.createElement("span");
+            body.className = "frc-source-option-body";
+            const titleEl = document.createElement("span");
+            titleEl.className = "frc-source-option-title";
+            titleEl.textContent = title;
+            const noteEl = document.createElement("span");
+            noteEl.className = "frc-source-option-note";
+            noteEl.textContent = note;
+            body.appendChild(titleEl);
+            body.appendChild(noteEl);
+            label.appendChild(input);
+            label.appendChild(body);
+            options.appendChild(label);
+          }
+
+          addOption("auto", "Otomatis", "Pilih gudang dengan stok cukup", true);
+          warehouses.forEach(function (warehouse) {
+            addOption(warehouse, warehouse, "Semua item dari gudang ini", false);
+          });
+
+          function closeOptions() {
+            options.hidden = true;
+            change.setAttribute("aria-expanded", "false");
+            change.textContent = "Ubah";
+          }
+
+          options.addEventListener("change", function (event) {
+            if (!event.target.matches('input[name="frc-source-warehouse-choice"]')) return;
+            const selected = event.target.value;
+            value.textContent = selected === "auto" ? "Otomatis" : selected;
+            help.textContent =
+              selected === "auto"
+                ? "Otomatis memilih gudang FRC yang stoknya cukup."
+                : "Semua item akan diambil dari gudang ini.";
+            closeOptions();
+            change.focus();
+          });
+
+          change.addEventListener("click", function () {
+            const willOpen = options.hidden;
+            options.hidden = !willOpen;
+            change.setAttribute("aria-expanded", String(willOpen));
+            change.textContent = willOpen ? "Tutup" : "Ubah";
+            if (willOpen) {
+              const checked = options.querySelector(
+                'input[name="frc-source-warehouse-choice"]:checked'
+              );
+              if (checked) checked.focus();
+            }
+          });
+
+          field.appendChild(options);
+        }
+
+        place.parentNode.insertBefore(field, place);
+      },
+    });
+  }
+
+  function initPlaceOrderSource() {
+    if (placeOrderSourceReady) return;
+    placeOrderSourceReady = true;
+    const shoppingCart = webshop.webshop.shopping_cart;
+    if (!shoppingCart) return;
+    shoppingCart.place_order = function (btn) {
+      const source = selectedSourceWarehouse();
+      shoppingCart.freeze();
+      return frappe.call({
+        type: "POST",
+        method: "webshop.webshop.shopping_cart.cart.place_order",
+        args: { source_warehouse: source },
+        btn: btn,
+        callback: function (r) {
+          if (r.exc) {
+            shoppingCart.unfreeze();
+            let msg = "";
+            if (r._server_messages) {
+              try {
+                msg = JSON.parse(r._server_messages || []).join("<br>");
+              } catch (e) {
+                msg = r._server_messages;
+              }
+            }
+            $("#cart-error")
+              .empty()
+              .html(msg || frappe._("Something went wrong!"))
+              .toggle(true);
+          } else {
+            $(btn).hide();
+            window.location.href = "/orders/" + encodeURIComponent(r.message);
+          }
+        },
+      });
+    };
+  }
+
   function initCart() {
     addHeadingHint();
     const container = document.querySelector(".cart-container");
@@ -637,6 +803,8 @@
       addSummary(container);
     }
     initCartSync();
+    initSourceWarehousePicker();
+    initPlaceOrderSource();
     watchCart();
   }
 

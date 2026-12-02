@@ -34,8 +34,12 @@ override_whitelisted_methods = {
 	"webshop.webshop.shopping_cart.cart.place_order": "frc_webshop.checkout.place_order",
 }
 
-web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=53"
-web_include_js = "/assets/frc_webshop/js/frc-webshop.js?v=53"
+doctype_js = {
+	"Sales Order": "public/js/sales_order.js",
+}
+
+web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=56"
+web_include_js = "/assets/frc_webshop/js/frc-webshop.js?v=56"
 
 get_website_user_home_page = [
 	"frc_webshop.webshop_shell.get_website_user_home_page"
