@@ -8,7 +8,7 @@ SPEC = {
 	"fieldtype": "Link",
 	"options": "Warehouse Type",
 	"insert_after": "payment_gateway_account",
-	"description": "Warehouses with this type may supply FRC Shopping Cart orders. Empty = Website Item warehouse only.",
+	"description": "Warehouses with this type may supply FRC Shopping Cart orders. Empty = use the warehouses assigned to published Website Items.",
 }
 
 

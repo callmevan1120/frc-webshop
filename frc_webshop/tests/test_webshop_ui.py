@@ -202,18 +202,68 @@ class TestWebshopUI(IntegrationTestCase):
         self.assertIn("new MutationObserver(refresh)", js)
         self.assertIn("items = (r.message && r.message.doc && r.message.doc.items) || []", js)
 
-    def test_all_products_uses_sales_uom_price(self):
+    def test_all_products_does_not_reprice_cards_client_side(self):
         js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
         with open(js_path, encoding="utf-8") as js_file:
             js = js_file.read()
 
-        self.assertIn(
+        self.assertNotIn("formatted_price_sales_uom", js)
+        self.assertNotIn(
             "webshop.webshop.shopping_cart.product_info.get_product_info_for_website", js
         )
-        self.assertIn("formatted_price_sales_uom", js)
         self.assertIn(
             "#products-grid-area .item-card, #products-list-area .list-row", js
         )
+
+    def test_all_products_prices_match_cart_uom(self):
+        self.assertIn(
+            "frc_webshop.webshop_ui.get_product_filter_data",
+            str(frappe.get_hooks("override_whitelisted_methods")),
+        )
+        result = frappe.call(
+            "frc_webshop.webshop_ui.get_product_filter_data",
+            query_args={"start": 0},
+        )
+        prices = {row["item_code"]: row.get("formatted_price", "") for row in result["items"]}
+        # PJ260010 sells by Pack (6 Pcs x 7500); a single conversion lands on 45.000.
+        self.assertIn("Rp 45.000,00", prices["PJ260010"])
+        self.assertIn("/ Pack", prices["PJ260010"])
+
+        js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
+        with open(js_path, encoding="utf-8") as js_file:
+            js = js_file.read()
+        self.assertIn('btn.textContent = "Checkout"', js)
+
+        css_path = frappe.get_app_path("frc_webshop", "public", "css", "frc-webshop.css")
+        with open(css_path, encoding="utf-8") as css_file:
+            css = css_file.read()
+        checkout_rule = css.rsplit(
+            "#page-cart .cart-container.frc-shop .place-order .btn-place-order {", 1
+        )[-1].split("}", 1)[0]
+        self.assertIn("#e04a1f", checkout_rule)
+        self.assertIn("color: #fff", checkout_rule)
+
+    def test_product_listing_resolves_cart_party_once(self):
+        # webshop asks for the party per product; each call reloads the Customer.
+        from webshop.webshop.shopping_cart import cart as cart_module
+
+        original = cart_module.get_party
+        calls = []
+
+        def counting(user=None):
+            calls.append(user)
+            return original(user)
+
+        cart_module.get_party = counting
+        try:
+            frappe.call(
+                "frc_webshop.webshop_ui.get_product_filter_data",
+                query_args={"start": 0},
+            )
+        finally:
+            cart_module.get_party = original
+
+        self.assertEqual(len(calls), 1)
 
     def test_all_products_search_filters_cards_instead_of_navigating(self):
         js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
@@ -229,14 +279,15 @@ class TestWebshopUI(IntegrationTestCase):
         self.assertIn("event.preventDefault();", js)
         self.assertIn(".frc-search-hidden", css)
         self.assertIn(".frc-search-empty", css)
+        # The empty state sits inside the observed #product-listing; writing the same
+        # text back re-triggers the observer and freezes the tab.
+        self.assertIn("if (empty.textContent !== message) empty.textContent = message;", js)
 
-    def test_all_products_lazily_loads_prices_and_adds_card_qty(self):
+    def test_all_products_lazily_loads_images_and_adds_card_qty(self):
         js_path = frappe.get_app_path("frc_webshop", "public", "js", "frc-webshop.js")
         with open(js_path, encoding="utf-8") as js_file:
             js = js_file.read()
 
-        self.assertIn("function observeSalesUomPrices(", js)
-        self.assertIn("new IntersectionObserver(", js)
         self.assertIn('img.loading = "lazy"', js)
         self.assertIn("function addCardQty(", js)
         self.assertIn("function markCardAdded(", js)
@@ -838,7 +889,6 @@ class TestWebshopUI(IntegrationTestCase):
             js = js_file.read()
 
         self.assertIn('"webshop.webshop.api.get_product_filter_data": LIST_CACHE_TTL', js)
-        self.assertIn("[PRICE_METHOD]: CACHE_TTL", js)
         self.assertIn("sessionStorage.setItem(key", js)
         self.assertIn("function clearApiCache()", js)
         self.assertIn(
@@ -1143,7 +1193,9 @@ class TestWebshopUI(IntegrationTestCase):
         )
         hide = frappe.get_attr("frc_webshop.webshop_shell.hide_order_pay_button")
         original_path = getattr(frappe.local, "path", None)
+        original_user = frappe.session.user
         try:
+            frappe.set_user("frc260158@erp.local")
             frappe.local.path = "orders/SORD-JURI-261121003"
             context = {"show_pay_button": True}
             hide(context)
@@ -1154,6 +1206,7 @@ class TestWebshopUI(IntegrationTestCase):
             hide(context)
             self.assertTrue(context["show_pay_button"])
         finally:
+            frappe.set_user(original_user)
             frappe.local.path = original_path
 
     def test_customer_sales_order_website_permission_stays_scoped(self):

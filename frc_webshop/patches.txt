@@ -7,6 +7,7 @@ frc_webshop.patches.publish_factory_items
 frc_webshop.patches.publish_outlet_dry_goods
 frc_webshop.patches.storefront_page_size
 frc_webshop.patches.customer_home_page
+frc_webshop.patches.fix_portal_default_app
 frc_webshop.patches.restore_website_home_page
 frc_webshop.patches.enable_checkout
 frc_webshop.patches.add_frc_source_warehouse_type

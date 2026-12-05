@@ -23,16 +23,43 @@ FRC_SOURCE_TYPE_FIELD = "frc_source_warehouse_type"
 def get_frc_source_warehouses(company=None):
 	"""Return warehouses explicitly marked for FRC webshop orders."""
 	settings = frappe.get_cached_doc("Webshop Settings")
+	company = company or getattr(settings, "company", None)
 	warehouse_type = getattr(settings, FRC_SOURCE_TYPE_FIELD, None)
 	if not warehouse_type:
-		return []
+		return _website_source_warehouses(company)
 
-	company = company or getattr(settings, "company", None)
 	filters = {
 		"warehouse_type": warehouse_type,
 		"is_group": 0,
 		"disabled": 0,
 	}
+	if company:
+		filters["company"] = company
+	return frappe.get_all(
+		"Warehouse",
+		filters=filters,
+		pluck="name",
+		order_by="name asc",
+		limit=0,
+		ignore_permissions=True,
+	)
+
+
+def _website_source_warehouses(company=None):
+	"""Fallback: the warehouses already assigned to published Website Items."""
+	warehouses = frappe.get_all(
+		"Website Item",
+		filters={"published": 1},
+		pluck="website_warehouse",
+		distinct=True,
+		limit=0,
+		ignore_permissions=True,
+	)
+	names = sorted({name for name in warehouses if name})
+	if not names:
+		return []
+
+	filters = {"name": ["in", names], "is_group": 0, "disabled": 0}
 	if company:
 		filters["company"] = company
 	return frappe.get_all(
@@ -213,15 +240,18 @@ def place_order(source_warehouse=AUTO_SOURCE):
 	quotation.company = cart_settings.company
 	source = source_warehouse or AUTO_SOURCE
 
-	if source != AUTO_SOURCE:
-		for item in quotation.items:
-			require_source_warehouse(
-				item.item_code,
-				item.qty,
-				source,
-				get_frc_source_warehouses(quotation.company),
-				allow_not_in_stock=bool(cint(cart_settings.allow_items_not_in_stock)),
-			)
+	if source == AUTO_SOURCE:
+		frappe.throw("Pilih sumber gudang dulu sebelum checkout.")
+
+	warehouses = get_frc_source_warehouses(quotation.company)
+	for item in quotation.items:
+		require_source_warehouse(
+			item.item_code,
+			item.qty,
+			source,
+			warehouses,
+			allow_not_in_stock=bool(cint(cart_settings.allow_items_not_in_stock)),
+		)
 
 	quotation.flags.ignore_permissions = True
 	with system_permissions():

@@ -53,6 +53,21 @@ class TestFrcSourceWarehouse(IntegrationTestCase):
             set(get_frc_source_warehouses(COMPANY)), {JURI, JAKARTA}
         )
 
+    def test_source_warehouses_fall_back_to_published_website_items(self):
+        from frc_webshop.checkout import get_frc_source_warehouses
+
+        frappe.db.set_single_value("Webshop Settings", "frc_source_warehouse_type", "")
+        frappe.clear_cache()
+        try:
+            self.assertEqual(
+                set(get_frc_source_warehouses(COMPANY)), {JURI, JAKARTA}
+            )
+        finally:
+            frappe.db.set_single_value(
+                "Webshop Settings", "frc_source_warehouse_type", WAREHOUSE_TYPE
+            )
+            frappe.clear_cache()
+
     def test_auto_prefers_website_warehouse_when_it_has_stock(self):
         from frc_webshop.checkout import pick_source_warehouse
 
@@ -197,6 +212,29 @@ class TestFrcSourceWarehouse(IntegrationTestCase):
         self.assertIn("frc-source-warehouse-options", js)
         self.assertIn('input.type = "radio"', js)
         self.assertNotIn('createElement("select")', js)
+
+    def test_checkout_js_hides_the_automatic_option(self):
+        path = frappe.get_app_path(
+            "frc_webshop", "public", "js", "frc-webshop.js"
+        )
+        with open(path, encoding="utf-8") as js_file:
+            js = js_file.read()
+
+        self.assertNotIn('"Otomatis"', js)
+        self.assertNotIn('addOption("auto"', js)
+
+    def test_place_order_rejects_a_missing_source_warehouse(self):
+        from frc_webshop.checkout import place_order
+
+        quotation = SimpleNamespace(
+            company=COMPANY,
+            items=[SimpleNamespace(item_code="PJ260010", qty=1)],
+        )
+        with patch(
+            "frc_webshop.checkout._get_cart_quotation", return_value=quotation
+        ):
+            with self.assertRaises(frappe.ValidationError):
+                place_order()
 
     def test_sales_order_doctype_js_is_registered(self):
         hooks = frappe.get_hooks("doctype_js")

@@ -128,10 +128,9 @@ def _ensure_user(email: str, first_name: str, password: str) -> None:
 		user.flags.ignore_permissions = True
 		user.save()
 	# Website User login memakai get_route(User.default_app) sebagai home_page.
-	# warehouse_app -> /all-products (entri pertama add_to_apps_screen), sehingga
-	# FRC tidak dilempar ke /apps -> /desk (403).
-	if frappe.db.get_value("User", email, "default_app") != "warehouse_app":
-		frappe.db.set_value("User", email, "default_app", "warehouse_app")
+	# frc_webshop -> /all-products, sehingga FRC tidak dilempar ke /apps -> /desk (403).
+	if frappe.db.get_value("User", email, "default_app") != "frc_webshop":
+		frappe.db.set_value("User", email, "default_app", "frc_webshop")
 	add_role(email, "Customer")
 
 

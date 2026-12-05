@@ -1404,75 +1404,57 @@ body[data-path="all-products"] .product-price .frc-unit {
 	line-height: 1.5;
 }
 
-/* Source warehouse selector ------------------------------------------- */
+/* Source warehouse card ------------------------------------------------ */
 #page-cart .cart-container.frc-shop .frc-source-warehouse {
-	margin: 0 0 14px;
+	margin-bottom: 16px;
+	padding: 16px 18px 14px;
+	border: 1px solid var(--border-color);
+	border-radius: 12px;
+	background: #fff;
 }
 
-#page-cart .cart-container.frc-shop .frc-source-summary {
-	display: flex;
-	align-items: baseline;
-	flex-wrap: wrap;
-	gap: 4px 8px;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-label {
-	color: var(--text-muted);
-	font-size: 13px;
-	font-weight: 500;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-value {
-	color: var(--text-color, #212529);
-	font-size: 13px;
-	font-weight: 600;
-	overflow-wrap: anywhere;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-change {
-	margin-left: auto;
-	padding: 0;
-	border: 0;
-	background: transparent;
+#page-cart .cart-container.frc-shop .frc-source-head {
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--border-color);
 	color: var(--frc-accent);
-	font: inherit;
-	font-size: 13px;
+	font-size: 15px;
 	font-weight: 600;
-	line-height: 1.4;
-	cursor: pointer;
 }
 
-#page-cart .cart-container.frc-shop .frc-source-change:hover {
-	text-decoration: underline;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-change:focus-visible {
-	outline: 2px solid var(--frc-accent);
-	outline-offset: 2px;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-warehouse .help-box {
-	margin: 4px 0 0;
+#page-cart .cart-container.frc-shop .frc-source-help {
+	margin: 10px 0 0;
 	color: var(--text-muted);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+#page-cart .cart-container.frc-shop .frc-source-error {
+	margin: 10px 0 0;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: #fff1f0;
+	color: #b3261e;
 	font-size: 12.5px;
+	font-weight: 500;
 	line-height: 1.45;
+}
+
+#page-cart .cart-container.frc-shop .frc-source-error[hidden] {
+	display: none !important;
 }
 
 #page-cart .cart-container.frc-shop .frc-source-options {
 	display: grid;
 	gap: 8px;
-	margin-top: 10px;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-options[hidden] {
-	display: none !important;
+	margin-top: 12px;
 }
 
 #page-cart .cart-container.frc-shop .frc-source-option {
 	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-	padding: 10px 12px;
+	align-items: center;
+	gap: 9px;
+	margin: 0;
+	padding: 11px 12px;
 	border: 1px solid var(--border-color, #d9dee3);
 	border-radius: 9px;
 	background: #fff;
@@ -1490,30 +1472,17 @@ body[data-path="all-products"] .product-price .frc-unit {
 
 #page-cart .cart-container.frc-shop .frc-source-option input[type="radio"] {
 	flex: 0 0 auto;
-	margin: 2px 0 0;
+	margin: 0;
 	accent-color: var(--frc-accent);
 }
 
-#page-cart .cart-container.frc-shop .frc-source-option-body {
-	display: block;
-	min-width: 0;
-}
-
 #page-cart .cart-container.frc-shop .frc-source-option-title {
-	display: block;
+	min-width: 0;
 	color: var(--text-color, #212529);
 	font-size: 13px;
 	font-weight: 600;
 	line-height: 1.35;
 	overflow-wrap: anywhere;
-}
-
-#page-cart .cart-container.frc-shop .frc-source-option-note {
-	display: block;
-	margin-top: 2px;
-	color: var(--text-muted);
-	font-size: 12px;
-	line-height: 1.4;
 }
 
 #page-cart .cart-container.frc-shop .place-order .card {
@@ -1530,6 +1499,21 @@ body[data-path="all-products"] .product-price .frc-unit {
 	font-size: 15px;
 	font-weight: 600;
 	white-space: nowrap;
+}
+
+/* Shopee-style checkout: warm coral CTA, white label, no hard primary blue. */
+#page-cart .cart-container.frc-shop .place-order .btn-place-order {
+	border: 1px solid #e04a1f !important;
+	background: linear-gradient(180deg, #f4703f 0%, #e04a1f 100%) !important;
+	color: #fff !important;
+	box-shadow: 0 4px 12px rgba(224, 74, 31, 0.24);
+}
+
+#page-cart .cart-container.frc-shop .place-order .btn-place-order:hover,
+#page-cart .cart-container.frc-shop .place-order .btn-place-order:focus {
+	border-color: #c43f18 !important;
+	background: linear-gradient(180deg, #ea6837 0%, #d1431a 100%) !important;
+	color: #fff !important;
 }
 
 @media (max-width: 991px) {

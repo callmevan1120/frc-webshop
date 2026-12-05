@@ -31,6 +31,7 @@ doc_events = {
 }
 
 override_whitelisted_methods = {
+	"webshop.webshop.api.get_product_filter_data": "frc_webshop.webshop_ui.get_product_filter_data",
 	"webshop.webshop.shopping_cart.cart.place_order": "frc_webshop.checkout.place_order",
 }
 
@@ -38,8 +39,8 @@ doctype_js = {
 	"Sales Order": "public/js/sales_order.js",
 }
 
-web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=56"
-web_include_js = "/assets/frc_webshop/js/frc-webshop.js?v=56"
+web_include_css = "/assets/frc_webshop/css/frc-webshop.css?v=60"
+web_include_js = "/assets/frc_webshop/js/frc-webshop.js?v=60"
 
 get_website_user_home_page = [
 	"frc_webshop.webshop_shell.get_website_user_home_page"

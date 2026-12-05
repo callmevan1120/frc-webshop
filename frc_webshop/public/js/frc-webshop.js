@@ -3,21 +3,17 @@
   const UOM_CLASS = "frc-uom";
   const SHOP_CLASS = "frc-shop";
   const DECORATED = "data-frc-decorated";
-  const PRICED = "data-frc-sales-priced";
   const SEARCH_HIDDEN = "frc-search-hidden";
   const SEARCH_EMPTY = "frc-search-empty";
-  const PRICE_METHOD = "webshop.webshop.shopping_cart.product_info.get_product_info_for_website";
   const SOURCE_WAREHOUSE_METHOD = "frc_webshop.checkout.get_frc_source_warehouses";
 
-  // Cache the two product APIs for a minute so returning to All Products paints instantly.
+  // Cache the product list so returning to All Products paints instantly.
   const CACHE_VERSION =
     (document.currentScript && (document.currentScript.src.match(/[?&]v=(\d+)/) || [])[1]) || "0";
   const CACHE_PREFIX = "frc-api:" + CACHE_VERSION + ":";
-  const CACHE_TTL = 60000;
   const LIST_CACHE_TTL = 5 * 60 * 1000;
   const CACHE_METHODS = {
     "webshop.webshop.api.get_product_filter_data": LIST_CACHE_TTL,
-    [PRICE_METHOD]: CACHE_TTL,
   };
 
   function apiCacheKey(method, args) {
@@ -636,7 +632,40 @@
     const checked = document.querySelector(
       'input[name="frc-source-warehouse-choice"]:checked'
     );
-    return checked ? checked.value : "auto";
+    return checked ? checked.value : "";
+  }
+
+  function showSourceError(message) {
+    const box = document.querySelector(".frc-source-error");
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  // frappe nests _server_messages as JSON strings of JSON strings; unwrap both.
+  function serverMessage(r) {
+    function unwrap(value) {
+      for (let i = 0; i < 3 && typeof value === "string"; i += 1) {
+        try {
+          value = JSON.parse(value);
+        } catch (e) {
+          break;
+        }
+      }
+      return value;
+    }
+    const raw = unwrap(r._server_messages || "");
+    const text = (Array.isArray(raw) ? raw : [raw])
+      .map(function (entry) {
+        const value = unwrap(entry);
+        if (value && typeof value === "object") return value.message || "";
+        return String(value || "");
+      })
+      .join(" ")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text || "Checkout gagal. Coba gudang lain.";
   }
 
   function initSourceWarehousePicker() {
@@ -646,113 +675,60 @@
       method: SOURCE_WAREHOUSE_METHOD,
       callback: function (r) {
         const warehouses = Array.isArray(r.message) ? r.message : [];
-        if (!warehouses.length) return;
         const place = document.querySelector(".place-order");
-        if (!place || !place.parentNode) return;
+        const paymentCard = place && place.closest(".frappe-card");
+        if (!warehouses.length || !paymentCard || !paymentCard.parentNode) return;
 
+        // Its own card: keeping it inside the payment card squeezed the rail.
         const field = document.createElement("div");
-        field.className = "form-group frc-source-warehouse";
+        field.className = "frc-source-warehouse";
 
-        const summary = document.createElement("div");
-        summary.className = "frc-source-summary";
-        const caption = document.createElement("span");
-        caption.className = "frc-source-label";
-        caption.textContent = "Sumber Gudang";
-        const value = document.createElement("strong");
-        value.className = "frc-source-value";
-        value.id = "frc-source-warehouse-value";
-        value.setAttribute("aria-live", "polite");
-        value.textContent = "Otomatis";
-        summary.appendChild(caption);
-        summary.appendChild(value);
+        const head = document.createElement("div");
+        head.className = "frc-source-head";
+        head.textContent = "Sumber Gudang";
+        field.appendChild(head);
+
+        const options = document.createElement("div");
+        options.className = "frc-source-options";
+        options.id = "frc-source-warehouse-options";
+        options.setAttribute("role", "radiogroup");
+        options.setAttribute("aria-label", "Pilih sumber gudang");
+
+        warehouses.forEach(function (warehouse) {
+          const label = document.createElement("label");
+          label.className = "frc-source-option";
+          const input = document.createElement("input");
+          input.type = "radio";
+          input.name = "frc-source-warehouse-choice";
+          input.value = warehouse;
+          const title = document.createElement("span");
+          title.className = "frc-source-option-title";
+          title.textContent = warehouse;
+          label.appendChild(input);
+          label.appendChild(title);
+          options.appendChild(label);
+        });
+
+        field.appendChild(options);
 
         const help = document.createElement("p");
-        help.className = "help-box small text-muted";
-        help.id = "frc-source-warehouse-help";
-        help.textContent = "Otomatis memilih gudang FRC yang stoknya cukup.";
-
-        field.appendChild(summary);
+        help.className = "frc-source-help";
+        help.textContent =
+          "Pilih gudang asal pengiriman. Semua item harus punya stok di gudang ini.";
         field.appendChild(help);
 
-        if (warehouses.length > 1) {
-          const change = document.createElement("button");
-          change.type = "button";
-          change.className = "frc-source-change";
-          change.textContent = "Ubah";
-          change.setAttribute("aria-expanded", "false");
-          change.setAttribute("aria-controls", "frc-source-warehouse-options");
-          summary.appendChild(change);
+        const error = document.createElement("p");
+        error.className = "frc-source-error";
+        error.setAttribute("aria-live", "polite");
+        error.hidden = true;
+        field.appendChild(error);
 
-          const options = document.createElement("div");
-          options.className = "frc-source-options";
-          options.id = "frc-source-warehouse-options";
-          options.hidden = true;
-          options.setAttribute("role", "radiogroup");
-          options.setAttribute("aria-label", "Pilih sumber gudang");
+        options.addEventListener("change", function () {
+          error.hidden = true;
+          error.textContent = "";
+        });
 
-          function addOption(optionValue, title, note, checked) {
-            const label = document.createElement("label");
-            label.className = "frc-source-option";
-            const input = document.createElement("input");
-            input.type = "radio";
-            input.name = "frc-source-warehouse-choice";
-            input.value = optionValue;
-            input.checked = checked;
-            const body = document.createElement("span");
-            body.className = "frc-source-option-body";
-            const titleEl = document.createElement("span");
-            titleEl.className = "frc-source-option-title";
-            titleEl.textContent = title;
-            const noteEl = document.createElement("span");
-            noteEl.className = "frc-source-option-note";
-            noteEl.textContent = note;
-            body.appendChild(titleEl);
-            body.appendChild(noteEl);
-            label.appendChild(input);
-            label.appendChild(body);
-            options.appendChild(label);
-          }
-
-          addOption("auto", "Otomatis", "Pilih gudang dengan stok cukup", true);
-          warehouses.forEach(function (warehouse) {
-            addOption(warehouse, warehouse, "Semua item dari gudang ini", false);
-          });
-
-          function closeOptions() {
-            options.hidden = true;
-            change.setAttribute("aria-expanded", "false");
-            change.textContent = "Ubah";
-          }
-
-          options.addEventListener("change", function (event) {
-            if (!event.target.matches('input[name="frc-source-warehouse-choice"]')) return;
-            const selected = event.target.value;
-            value.textContent = selected === "auto" ? "Otomatis" : selected;
-            help.textContent =
-              selected === "auto"
-                ? "Otomatis memilih gudang FRC yang stoknya cukup."
-                : "Semua item akan diambil dari gudang ini.";
-            closeOptions();
-            change.focus();
-          });
-
-          change.addEventListener("click", function () {
-            const willOpen = options.hidden;
-            options.hidden = !willOpen;
-            change.setAttribute("aria-expanded", String(willOpen));
-            change.textContent = willOpen ? "Tutup" : "Ubah";
-            if (willOpen) {
-              const checked = options.querySelector(
-                'input[name="frc-source-warehouse-choice"]:checked'
-              );
-              if (checked) checked.focus();
-            }
-          });
-
-          field.appendChild(options);
-        }
-
-        place.parentNode.insertBefore(field, place);
+        paymentCard.parentNode.insertBefore(field, paymentCard);
       },
     });
   }
@@ -764,6 +740,22 @@
     if (!shoppingCart) return;
     shoppingCart.place_order = function (btn) {
       const source = selectedSourceWarehouse();
+      const card = document.querySelector(".frc-source-warehouse");
+      if (!source) {
+        const missing = "Pilih sumber gudang dulu sebelum checkout.";
+        if (card) {
+          showSourceError(missing);
+          card.scrollIntoView({ block: "center", behavior: "smooth" });
+        } else {
+          $("#cart-error").empty().html(missing).toggle(true);
+        }
+        const first = document.querySelector(
+          'input[name="frc-source-warehouse-choice"]'
+        );
+        if (first) first.focus({ preventScroll: true });
+        return;
+      }
+      showSourceError("");
       shoppingCart.freeze();
       return frappe.call({
         type: "POST",
@@ -773,18 +765,13 @@
         callback: function (r) {
           if (r.exc) {
             shoppingCart.unfreeze();
-            let msg = "";
-            if (r._server_messages) {
-              try {
-                msg = JSON.parse(r._server_messages || []).join("<br>");
-              } catch (e) {
-                msg = r._server_messages;
-              }
+            const msg = serverMessage(r);
+            if (card) {
+              showSourceError(msg);
+              card.scrollIntoView({ block: "center", behavior: "smooth" });
+            } else {
+              $("#cart-error").empty().html(msg).toggle(true);
             }
-            $("#cart-error")
-              .empty()
-              .html(msg || frappe._("Something went wrong!"))
-              .toggle(true);
           } else {
             $(btn).hide();
             window.location.href = "/orders/" + encodeURIComponent(r.message);
@@ -792,6 +779,12 @@
         },
       });
     };
+  }
+
+  function relabelCheckoutButton() {
+    document.querySelectorAll(".place-order .btn-place-order").forEach(function (btn) {
+      btn.textContent = "Checkout";
+    });
   }
 
   function initCart() {
@@ -802,68 +795,11 @@
       addStoreBar(container);
       addSummary(container);
     }
+    relabelCheckoutButton();
     initCartSync();
     initSourceWarehousePicker();
     initPlaceOrderSource();
     watchCart();
-  }
-
-  function paintSalesUomPrice(card, info) {
-    const price = card.querySelector(".product-price");
-    const product = info && info.product_info;
-    if (!product) return;
-    if (!price || !product.price || !product.price.formatted_price_sales_uom) return;
-    const first = price.firstChild;
-    if (!first || first.nodeType !== Node.TEXT_NODE) return;
-    first.textContent = product.price.formatted_price_sales_uom;
-    if (product.sales_uom) {
-      const unit = document.createElement("span");
-      unit.className = "frc-unit";
-      unit.textContent = " / " + product.sales_uom;
-      price.insertBefore(unit, first.nextSibling);
-    }
-  }
-
-  let priceObserver = null;
-
-  function loadSalesUomPrice(card) {
-    const button = card.querySelector("[data-item-code]");
-    const itemCode = button && button.getAttribute("data-item-code");
-    if (!itemCode) return;
-    frappe.call({
-      method: PRICE_METHOD,
-      args: { item_code: itemCode, skip_quotation_creation: 1 },
-      callback: function (r) {
-        if (r.message) paintSalesUomPrice(card, r.message);
-      },
-    });
-  }
-
-  function observeSalesUomPrices() {
-    normalizeProductCards();
-    if (!priceObserver && window.IntersectionObserver) {
-      priceObserver = new IntersectionObserver(
-        function (entries) {
-          entries.forEach(function (entry) {
-            if (!entry.isIntersecting) return;
-            priceObserver.unobserve(entry.target);
-            loadSalesUomPrice(entry.target);
-          });
-        },
-        { rootMargin: "200px 0px" }
-      );
-    }
-
-    document
-      .querySelectorAll("#products-grid-area .item-card, #products-list-area .list-row")
-      .forEach(function (card) {
-        if (card.getAttribute(PRICED)) return;
-        const button = card.querySelector("[data-item-code]");
-        if (!button) return;
-        card.setAttribute(PRICED, "1");
-        if (priceObserver) priceObserver.observe(card);
-        else loadSalesUomPrice(card);
-      });
   }
 
   function lazyLoadProductImages() {
@@ -912,9 +848,12 @@
       empty.className = SEARCH_EMPTY;
       host.appendChild(empty);
     }
-    empty.hidden = !tokens.length || visible > 0;
-    empty.textContent =
+    // Empty state lives inside the observed #product-listing; rewriting the same
+    // text node re-triggers the observer forever and freezes the page.
+    const message =
       tokens.length && !visible ? 'Produk tidak ditemukan untuk "' + query.trim() + '".' : "";
+    if (empty.textContent !== message) empty.textContent = message;
+    empty.hidden = !message;
   }
 
   function hideProductSearchResults() {
@@ -1134,12 +1073,12 @@
     initCardQty();
     hydrateCardQtys();
     lazyLoadProductImages();
-    observeSalesUomPrices();
+    normalizeProductCards();
     const root = document.querySelector("#product-listing");
     if (root && window.MutationObserver) {
       new MutationObserver(function () {
         lazyLoadProductImages();
-        observeSalesUomPrices();
+        normalizeProductCards();
         const input = document.querySelector("#search-box");
         if (input && input.value.trim()) filterProductCards(input.value);
       }).observe(root, { childList: true, subtree: true });
