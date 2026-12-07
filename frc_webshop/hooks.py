@@ -22,6 +22,9 @@ before_request = [
 ]
 
 doc_events = {
+	"Item": {
+		"on_update": "frc_webshop.setup.publish_storefront_items.sync_item_to_storefront"
+	},
 	"Quotation": {
 		"before_submit": "frc_webshop.checkout.validate_shopping_cart_quotation"
 	},

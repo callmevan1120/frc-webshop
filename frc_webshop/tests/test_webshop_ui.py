@@ -328,6 +328,7 @@ class TestWebshopUI(IntegrationTestCase):
 
     def test_storefront_items_are_published(self):
         from frc_webshop.setup.publish_storefront_items import (
+            _image_url,
             get_storefront_items,
             publish_storefront_items,
         )
@@ -337,7 +338,7 @@ class TestWebshopUI(IntegrationTestCase):
             frappe.db.get_single_value("Webshop Settings", "products_per_page"), 48
         )
         items = get_storefront_items()
-        self.assertEqual(len(items), 41)
+        self.assertTrue(items)
         for item in items:
             website_item = frappe.db.get_value(
                 "Website Item",
@@ -346,11 +347,7 @@ class TestWebshopUI(IntegrationTestCase):
             )
             self.assertTrue(website_item, item["name"])
             self.assertEqual(website_item[1], 1, item["name"])
-            self.assertEqual(
-                website_item[2],
-                f"/assets/frc_webshop/images/products/{item['name']}.png",
-                item["name"],
-            )
+            self.assertEqual(website_item[2], _image_url(item["name"]), item["name"])
 
         pos_codes = frappe.get_all(
             "Item", filters={"item_group": "Produk Jadi Outlet"}, pluck="name"

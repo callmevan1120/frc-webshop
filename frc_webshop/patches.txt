@@ -11,3 +11,5 @@ frc_webshop.patches.fix_portal_default_app
 frc_webshop.patches.restore_website_home_page
 frc_webshop.patches.enable_checkout
 frc_webshop.patches.add_frc_source_warehouse_type
+frc_webshop.patches.allow_item_website_toggle
+frc_webshop.patches.clear_hidden_item_flags

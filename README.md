@@ -43,9 +43,24 @@ bench --site <site> clear-cache
 ## Data dan setup
 
 App ini berisi UI, hook, dan patch setup toko; tidak membuat DocType baru. Patch
-menerbitkan Website Item katalog dan menyetel `products_per_page`, semuanya
-idempoten. Pastikan site sudah memiliki Webshop Settings, Website Item, price list,
-dan user/customer FRC yang sesuai.
+menyelaraskan Website Item dengan item yang dicentang dan menyetel
+`products_per_page`, semuanya idempoten. Pastikan site sudah memiliki Webshop
+Settings, Website Item, price list, dan user/customer FRC yang sesuai.
+
+Item masuk katalog dengan mencentang **Tampilkan di Webshop** di form Item: saat
+Item disimpan, Website Item dibuat atau disembunyikan mengikuti checkbox itu. Item
+menu POS dan item bersistem stok yang tidak punya stok di gudang FRC tidak
+diterbitkan (item non-stok tidak dicek gudangnya). Item yang dinonaktifkan tetap
+tercentang tetapi hilang dari toko sampai diaktifkan lagi (otomatis tampil lagi
+tanpa perlu dicentang ulang).
+
+Tidak ada nama item, nama grup, atau nama gudang di kode katalog:
+
+- gudang sumber FRC dibaca dari **Webshop Settings → FRC Source Warehouse Type**
+  (Warehouse Type), sumber yang sama dengan pemilihan gudang di cart. Tanpa tipe
+  itu, item tidak bisa dicentang dan pesan kuning meminta mengaturnya;
+- isi katalog = item yang dicentang, jadi item baru di grup mana pun bisa tampil
+  tanpa mengubah kode.
 
 `frc_webshop/setup/frc_webshop_local.py` **hanya untuk site lokal `erp.localhost`**
 dan akan menolak site lain. Jangan dijalankan di site online.
