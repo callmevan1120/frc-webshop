@@ -62,8 +62,8 @@ def _upsert_website_item(
 
 	`clear_tick=False` keeps the Item checkbox ticked, for hiding an item that
 	stays wanted in the catalogue (a disabled Item). An existing Website Item
-	also picks up a missing photo, so items published before their photo was
-	added catch up on the next reconcile.
+	also picks up a missing photo or warehouse, so items published before those
+	were set catch up on the next reconcile.
 	"""
 	name = _website_item_name(item_code)
 	doc = (
@@ -75,10 +75,14 @@ def _upsert_website_item(
 		doc.item_code = item_code
 		doc.web_item_name = item_name
 		doc.published = 1
+	save = not name
+	if not doc.get("website_warehouse"):
+		# Without a warehouse the listing counts every stock item as out of
+		# stock and hides its card, so a hand-made Website Item must catch up too.
 		warehouse = _frc_warehouse(item_code)
 		if warehouse:
 			doc.website_warehouse = warehouse
-	save = not name
+			save = True
 	image = _image_url(item_code)
 	if image and not doc.website_image:
 		doc.website_image = image
@@ -96,45 +100,52 @@ def _upsert_website_item(
 		)
 
 
-def _pos_item_groups() -> set[str]:
-	return {
-		row.item_group
-		for row in frappe.get_all(
-			"POS Item Group", fields=["item_group"], limit_page_length=0
+def _has_selling_price(item_code: str, price_list: str) -> bool:
+	"""True when the active list prices this item itself.
+
+	Standard Selling is only a fallback: an item priced there alone would show
+	an empty price and fail at checkout.
+	"""
+	# shortcut: valid_from/valid_upto diabaikan, upgrade kalau harga mulai bertanggal.
+	return bool(
+		frappe.db.exists(
+			"Item Price",
+			{"item_code": item_code, "price_list": price_list, "selling": 1},
 		)
-	}
-
-
-def _is_pos_item(item_code: str, pos_groups: set[str]) -> bool:
-	group = frappe.db.get_value("Item", item_code, "item_group")
-	while group:
-		if group in pos_groups:
-			return True
-		group = frappe.db.get_value("Item Group", group, "parent_item_group")
-	return False
+	)
 
 
 def _publish_blocker(
 	item_code: str,
-	pos_groups: set[str] | None = None,
 	warehouses: list[str] | None = None,
 ) -> str | None:
-	"""Why this item may not be listed; None when it may."""
-	pos_groups = _pos_item_groups() if pos_groups is None else pos_groups
-	if _is_pos_item(item_code, pos_groups):
-		return f"Item {item_code} termasuk menu POS, jadi tidak ditampilkan di webshop."
+	"""Why this item may not be listed; None when it may.
+
+	Only a selling price in the active list and FRC stock can block a ticked
+	item. Whether the item is also on a POS menu is irrelevant: POS reads POS
+	Item Group, the storefront reads Website Item, so the two catalogues do not
+	touch each other.
+	"""
+	price_list = frappe.get_cached_doc("Webshop Settings").price_list
+	if price_list and not _has_selling_price(item_code, price_list):
+		return (
+			f"Item {item_code} belum punya harga jual di price list '{price_list}', "
+			"jadi belum tampil di webshop. Isi Item Price dulu, lalu centang "
+			"Tampilkan di Webshop lagi."
+		)
 	if not frappe.db.get_value("Item", item_code, "is_stock_item"):
 		# Non-stock items carry no warehouse stock to check.
 		return None
 	warehouses = _frc_warehouses() if warehouses is None else warehouses
 	if not warehouses:
 		return (
-			"Tipe gudang sumber FRC belum diatur di Webshop Settings, "
-			"jadi item belum bisa tampil di webshop."
+			"Tipe gudang sumber FRC belum diatur di Webshop Settings "
+			"(FRC Source Warehouse Type), jadi item belum bisa tampil di webshop."
 		)
 	if not _frc_warehouse(item_code, warehouses):
 		return (
-			f"Item {item_code} belum punya stok di gudang FRC, jadi belum tampil di webshop."
+			f"Item {item_code} belum punya stok di gudang FRC, jadi belum tampil "
+			"di webshop. Input stoknya dulu, lalu centang Tampilkan di Webshop lagi."
 		)
 	return None
 
@@ -143,9 +154,10 @@ def sync_item_to_storefront(doc, method=None) -> None:
 	"""Item save keeps the storefront in step with the 'Tampilkan di Webshop' checkbox.
 
 	The checkbox alone decides what is listed: ticking creates or publishes the
-	Website Item, unticking hides it. POS menu items and items without FRC stock
-	cannot be listed, and the checkbox is reset when refused. A disabled Item
-	stays ticked but is hidden until it is enabled again.
+	Website Item, unticking hides it. A stock item cannot be listed before it has
+	stock in an FRC warehouse, and the tick is cancelled with a reason the form
+	shows too. A disabled Item stays ticked but is hidden until it is enabled
+	again.
 	"""
 	website_item = _website_item_name(doc.name)
 	ticked = bool(doc.get("published_in_website"))
@@ -154,9 +166,8 @@ def sync_item_to_storefront(doc, method=None) -> None:
 		blocker = _publish_blocker(doc.name)
 		if blocker:
 			frappe.msgprint(blocker, indicator="orange", alert=True)
-			frappe.db.set_value(
-				"Item", doc.name, "published_in_website", 0, update_modified=False
-			)
+			# Notify so the open form shows the cancelled tick, not a stale 1.
+			doc.db_set("published_in_website", 0, update_modified=False, notify=True)
 			return
 	if not published and not website_item:
 		return
@@ -205,11 +216,10 @@ def ensure_page_size() -> None:
 def publish_storefront_items() -> int:
 	"""Reconcile the catalogue with the ticked items; run by the setup patches."""
 	ensure_page_size()
-	pos_groups = _pos_item_groups()
 	warehouses = _frc_warehouses()
 	published = 0
 	for item in get_storefront_items():
-		if _publish_blocker(item["name"], pos_groups, warehouses):
+		if _publish_blocker(item["name"], warehouses):
 			continue
 		_upsert_website_item(item["name"], item["item_name"], True)
 		published += 1

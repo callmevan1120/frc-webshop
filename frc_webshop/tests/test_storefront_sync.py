@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -13,6 +13,7 @@ class TestStorefrontItemSync(IntegrationTestCase):
             item_name="Paper Bag Ropi",
             published_in_website=published,
             disabled=disabled,
+            db_set=Mock(),
         )
 
     def test_ticking_the_box_creates_the_website_item(self):
@@ -20,7 +21,7 @@ class TestStorefrontItemSync(IntegrationTestCase):
 
         with (
             patch(f"{MODULE}._website_item_name", return_value=None),
-            patch(f"{MODULE}._is_pos_item", return_value=False),
+            patch(f"{MODULE}._has_selling_price", return_value=True),
             patch(f"{MODULE}._frc_warehouse", return_value="Gudang Jakarta - JURI"),
             patch(f"{MODULE}._upsert_website_item") as upsert,
         ):
@@ -58,19 +59,27 @@ class TestStorefrontItemSync(IntegrationTestCase):
     def test_item_without_frc_stock_is_not_published(self):
         from frc_webshop.setup.publish_storefront_items import sync_item_to_storefront
 
+        item = self._item(1)
         with (
             patch(f"{MODULE}._website_item_name", return_value=None),
-            patch(f"{MODULE}._is_pos_item", return_value=False),
+            patch(f"{MODULE}._has_selling_price", return_value=True),
             patch(f"{MODULE}._frc_warehouse", return_value=None),
             patch(f"{MODULE}._upsert_website_item") as upsert,
-            patch("frappe.db.set_value") as set_value,
         ):
-            sync_item_to_storefront(self._item(1))
+            sync_item_to_storefront(item)
 
         upsert.assert_not_called()
-        set_value.assert_called_once_with(
-            "Item", "PEL260076", "published_in_website", 0, update_modified=False
+        item.db_set.assert_called_once_with(
+            "published_in_website", 0, update_modified=False, notify=True
         )
+
+    def test_item_without_a_selling_price_is_not_published(self):
+        from frc_webshop.setup.publish_storefront_items import _publish_blocker
+
+        with patch(f"{MODULE}._has_selling_price", return_value=False):
+            blocker = _publish_blocker("PEL260076")
+
+        self.assertIn("harga jual", blocker)
 
     def test_existing_website_item_still_toggles_without_frc_stock(self):
         from frc_webshop.setup.publish_storefront_items import sync_item_to_storefront
@@ -86,18 +95,15 @@ class TestStorefrontItemSync(IntegrationTestCase):
             "PEL260076", "Paper Bag Ropi", False, clear_tick=True
         )
 
-    def test_pos_menu_item_is_not_published(self):
-        from frc_webshop.setup.publish_storefront_items import sync_item_to_storefront
+    def test_pos_item_group_does_not_block_listing(self):
+        """A packaging item on a POS menu must still publish when ticked."""
+        from frc_webshop.setup.publish_storefront_items import _publish_blocker
 
         with (
-            patch(f"{MODULE}._website_item_name", return_value=None),
-            patch(f"{MODULE}._is_pos_item", return_value=True),
+            patch(f"{MODULE}._has_selling_price", return_value=True),
             patch(f"{MODULE}._frc_warehouse", return_value="Gudang Jakarta - JURI"),
-            patch(f"{MODULE}._upsert_website_item") as upsert,
         ):
-            sync_item_to_storefront(self._item(1))
-
-        upsert.assert_not_called()
+            self.assertIsNone(_publish_blocker("PG003"))
 
     def test_catalogue_is_exactly_the_ticked_items(self):
         from frc_webshop.setup.publish_storefront_items import get_storefront_items
@@ -121,7 +127,10 @@ class TestStorefrontItemSync(IntegrationTestCase):
     def test_missing_frc_warehouse_type_blocks_listing(self):
         from frc_webshop.setup.publish_storefront_items import _publish_blocker
 
-        with patch(f"{MODULE}._frc_warehouses", return_value=[]):
+        with (
+            patch(f"{MODULE}._has_selling_price", return_value=True),
+            patch(f"{MODULE}._frc_warehouses", return_value=[]),
+        ):
             blocker = _publish_blocker("PEL260076")
         self.assertIn("Tipe gudang sumber FRC", blocker)
 
@@ -191,7 +200,7 @@ class TestStorefrontItemSync(IntegrationTestCase):
         from frc_webshop.setup.publish_storefront_items import _publish_blocker
 
         with (
-            patch(f"{MODULE}._is_pos_item", return_value=False),
+            patch(f"{MODULE}._has_selling_price", return_value=True),
             patch("frappe.db.get_value", return_value=0),
         ):
             self.assertIsNone(_publish_blocker("PEL260076"))
@@ -199,7 +208,12 @@ class TestStorefrontItemSync(IntegrationTestCase):
     def test_existing_website_item_picks_up_a_missing_photo(self):
         from frc_webshop.setup.publish_storefront_items import _upsert_website_item
 
-        web_item = frappe._dict(published=1, website_image=None, flags=frappe._dict())
+        web_item = frappe._dict(
+            published=1,
+            website_warehouse="Gudang Jakarta - JURI",
+            website_image=None,
+            flags=frappe._dict(),
+        )
         with (
             patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
             patch(f"{MODULE}.frappe.get_doc", return_value=web_item),
@@ -211,10 +225,35 @@ class TestStorefrontItemSync(IntegrationTestCase):
         self.assertEqual(web_item.website_image, "/assets/foto.png")
         save.assert_called_once_with(web_item)
 
+    def test_existing_website_item_picks_up_a_missing_warehouse(self):
+        from frc_webshop.setup.publish_storefront_items import _upsert_website_item
+
+        web_item = frappe._dict(
+            published=1,
+            website_warehouse=None,
+            website_image="/assets/foto.png",
+            flags=frappe._dict(),
+        )
+        with (
+            patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
+            patch(f"{MODULE}.frappe.get_doc", return_value=web_item),
+            patch(f"{MODULE}._frc_warehouse", return_value="Gudang Jakarta - JURI"),
+            patch(f"{MODULE}._image_url", return_value="/assets/foto.png"),
+            patch(f"{MODULE}._save_website_item") as save,
+        ):
+            _upsert_website_item("PEL260076", "Paper Bag Ropi", True)
+
+        self.assertEqual(web_item.website_warehouse, "Gudang Jakarta - JURI")
+        save.assert_called_once_with(web_item)
+
     def test_unchanged_website_item_is_not_saved_again(self):
         from frc_webshop.setup.publish_storefront_items import _upsert_website_item
 
-        web_item = frappe._dict(published=1, website_image="/assets/foto.png")
+        web_item = frappe._dict(
+            published=1,
+            website_warehouse="Gudang Jakarta - JURI",
+            website_image="/assets/foto.png",
+        )
         with (
             patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
             patch(f"{MODULE}.frappe.get_doc", return_value=web_item),
@@ -228,7 +267,11 @@ class TestStorefrontItemSync(IntegrationTestCase):
     def test_unticking_an_already_hidden_item_still_clears_the_tick(self):
         from frc_webshop.setup.publish_storefront_items import _upsert_website_item
 
-        web_item = frappe._dict(published=0, website_image="/assets/foto.png")
+        web_item = frappe._dict(
+            published=0,
+            website_warehouse="Gudang Jakarta - JURI",
+            website_image="/assets/foto.png",
+        )
         with (
             patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
             patch(f"{MODULE}.frappe.get_doc", return_value=web_item),

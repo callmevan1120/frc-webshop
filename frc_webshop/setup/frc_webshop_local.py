@@ -17,7 +17,8 @@ FRC_GROUP = "Outlet Franchise"
 POLICY_FIELD = "custom_payment_release_policy"
 INVOICE_CREATED = "Invoice Created"
 LEGACY = "Legacy (No Gate)"
-PRICE_LIST = "Harga Outlet"
+# Harga ikut Customer -> Default Price List; ini hanya default site-wide.
+PRICE_LIST_ENV = "FRC_WEBSHOP_PRICE_LIST"
 PAYMENT_GATEWAY = "Manual"
 HOME_PAGE = "/all-products"
 WEB_ITEMS = {
@@ -26,12 +27,15 @@ WEB_ITEMS = {
 PASSWORD_ENV = "W55_FRC_PASSWORD"
 
 
-def setup(password: str | None = None) -> dict:
+def setup(password: str | None = None, price_list: str | None = None) -> dict:
 	"""Configure Webshop, portal users, policies, and published items."""
 	_guard_site()
 	password = password or os.environ.get(PASSWORD_ENV)
 	if not password:
 		raise ValueError(f"Set {PASSWORD_ENV} or pass password= to setup().")
+	price_list = price_list or os.environ.get(PRICE_LIST_ENV)
+	if not price_list:
+		raise ValueError(f"Set {PRICE_LIST_ENV} or pass price_list= to setup().")
 
 	settings = frappe.get_doc("Webshop Settings")
 	settings.update(
@@ -39,7 +43,7 @@ def setup(password: str | None = None) -> dict:
 			"enabled": 1,
 			"enable_checkout": 1,
 			"save_quotations_as_draft": 0,
-			"price_list": PRICE_LIST,
+			"price_list": price_list,
 			"company": COMPANY,
 		}
 	)

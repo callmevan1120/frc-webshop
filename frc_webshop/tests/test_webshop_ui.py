@@ -243,6 +243,67 @@ class TestWebshopUI(IntegrationTestCase):
         self.assertIn("#e04a1f", checkout_rule)
         self.assertIn("color: #fff", checkout_rule)
 
+    def test_listing_prices_follow_resolved_price_list(self):
+        # Prices must come from the price list the cart resolves for this party,
+        # never from a literal site default: FRC customers may each pin their own.
+        from webshop.webshop.shopping_cart import cart as cart_module
+
+        original = cart_module._set_price_list
+        cart_module._set_price_list = lambda cart_settings, quotation=None: "Standard Selling"
+        try:
+            result = frappe.call(
+                "frc_webshop.webshop_ui.get_product_filter_data",
+                query_args={"start": 0},
+            )
+        finally:
+            cart_module._set_price_list = original
+
+        prices = {row["item_code"]: row.get("formatted_price", "") for row in result["items"]}
+        # PJ260010: Harga Outlet sells 45.000/Pack, Standard Selling 17.804,82/Pack.
+        self.assertIn("Rp 17.804,82", prices["PJ260010"])
+        self.assertNotIn("Rp 45.000,00", prices["PJ260010"])
+
+    def test_customer_default_price_list_beats_webshop_setting(self):
+        from webshop.webshop.shopping_cart.cart import _set_price_list
+
+        from webshop.webshop.doctype.webshop_settings.webshop_settings import (
+            get_shopping_cart_settings,
+        )
+
+        settings = get_shopping_cart_settings()
+        self.assertNotEqual(settings.price_list, "Standard Selling")
+        frappe.db.set_value(
+            "Customer", "CUST-260158", "default_price_list", "Standard Selling"
+        )
+        frappe.clear_document_cache("Customer", "CUST-260158")
+        try:
+            frappe.set_user("frc260158@erp.local")
+            try:
+                resolved = _set_price_list(settings, None)
+            finally:
+                frappe.set_user("Administrator")
+            self.assertEqual(resolved, "Standard Selling")
+        finally:
+            frappe.db.set_value(
+                "Customer", "CUST-260158", "default_price_list", None
+            )
+            frappe.clear_document_cache("Customer", "CUST-260158")
+
+    def test_local_setup_requires_explicit_price_list(self):
+        # No price list is baked into the setup script; the operator names one.
+        import os
+
+        from frc_webshop.setup.frc_webshop_local import PRICE_LIST_ENV, setup
+
+        if frappe.local.site != "erp.localhost":
+            self.skipTest("local setup script is guarded to erp.localhost")
+
+        env = {k: v for k, v in os.environ.items() if k != PRICE_LIST_ENV}
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(ValueError) as caught:
+                setup(password="x")
+        self.assertIn(PRICE_LIST_ENV, str(caught.exception))
+
     def test_product_listing_resolves_cart_party_once(self):
         # webshop asks for the party per product; each call reloads the Customer.
         from webshop.webshop.shopping_cart import cart as cart_module

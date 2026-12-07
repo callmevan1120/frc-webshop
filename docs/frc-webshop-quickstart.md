@@ -28,7 +28,9 @@
 ## Data uji yang dipakai
 
 - Customer: `CUST-260158 — Harapan indah (FRC)`.
-- Price List: `Harga Outlet`.
+- Price List: mengikuti **Customer → Default Price List**; kalau kosong, jatuh ke
+  **Webshop Settings → Price List**. Harga ikut price list yang aktif, jadi
+  tiap FRC boleh memakai price list berbeda tanpa mengubah kode.
 - Website warehouse: `Gudang Barang Jadi - JURI` untuk kedua item.
 - Stock Dry `PJO2601` di `Gudang Barang Jadi - JURI` disiapkan lewat Material Receipt; Item Default-nya memakai akun inventory `1145.000 - Finished Good - JURI`.
 

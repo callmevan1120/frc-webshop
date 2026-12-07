@@ -48,19 +48,32 @@ menyelaraskan Website Item dengan item yang dicentang dan menyetel
 Settings, Website Item, price list, dan user/customer FRC yang sesuai.
 
 Item masuk katalog dengan mencentang **Tampilkan di Webshop** di form Item: saat
-Item disimpan, Website Item dibuat atau disembunyikan mengikuti checkbox itu. Item
-menu POS dan item bersistem stok yang tidak punya stok di gudang FRC tidak
-diterbitkan (item non-stok tidak dicek gudangnya). Item yang dinonaktifkan tetap
-tercentang tetapi hilang dari toko sampai diaktifkan lagi (otomatis tampil lagi
-tanpa perlu dicentang ulang).
+Item disimpan, Website Item dibuat atau disembunyikan mengikuti checkbox itu. Dua
+syarat harus terpenuhi, kalau tidak centangnya dibatalkan dan alasannya muncul
+sekaligus di form:
 
-Tidak ada nama item, nama grup, atau nama gudang di kode katalog:
+- item punya harga jual di price list aktif (**Webshop Settings → Price List**).
+  Harga di `Standard Selling` saja tidak cukup, karena kartunya akan tampil tanpa
+  harga dan checkout menolak;
+- item bersistem stok punya stok di gudang FRC (item non-stok tidak dicek gudangnya).
+
+Grup item tidak berpengaruh, termasuk grup yang dipakai menu POS — menu POS dibaca
+dari POS Item Group, katalog toko dari Website Item, jadi keduanya tidak saling
+mengubah. Item yang dinonaktifkan tetap tercentang tetapi hilang dari toko sampai
+diaktifkan lagi (otomatis tampil lagi tanpa perlu dicentang ulang).
+
+Tidak ada nama item, nama grup, nama gudang, atau nama price list di kode katalog:
 
 - gudang sumber FRC dibaca dari **Webshop Settings → FRC Source Warehouse Type**
   (Warehouse Type), sumber yang sama dengan pemilihan gudang di cart. Tanpa tipe
   itu, item tidak bisa dicentang dan pesan kuning meminta mengaturnya;
 - isi katalog = item yang dicentang, jadi item baru di grup mana pun bisa tampil
-  tanpa mengubah kode.
+  tanpa mengubah kode;
+- harga diambil dari price list yang diresolusi cart: **Customer → Default Price
+  List** bila diisi, kalau kosong jatuh ke **Webshop Settings → Price List**. Jadi
+  tiap customer FRC bisa memakai price list berbeda, dan default site bisa
+  diganti kapan saja dari Desk tanpa mengubah kode. Item yang belum punya harga di
+  price list aktif tampil tanpa harga, bukan dengan harga price list lain.
 
 `frc_webshop/setup/frc_webshop_local.py` **hanya untuk site lokal `erp.localhost`**
 dan akan menolak site lain. Jangan dijalankan di site online.
