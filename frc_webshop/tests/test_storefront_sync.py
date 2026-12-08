@@ -145,6 +145,13 @@ class TestStorefrontItemSync(IntegrationTestCase):
             frappe.get_hooks("doc_events", app_name="frc_webshop")["Item"]["on_update"],
         )
 
+    def test_the_catalogue_is_reconciled_on_every_migrate(self):
+        """A page-size change after the one-time patch must heal on the next deploy."""
+        self.assertIn(
+            f"{MODULE}.publish_storefront_items",
+            frappe.get_hooks("after_migrate", app_name="frc_webshop"),
+        )
+
     def test_disabled_item_is_hidden_but_stays_ticked(self):
         from frc_webshop.setup.publish_storefront_items import sync_item_to_storefront
 
@@ -217,6 +224,7 @@ class TestStorefrontItemSync(IntegrationTestCase):
         with (
             patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
             patch(f"{MODULE}.frappe.get_doc", return_value=web_item),
+            patch(f"{MODULE}._frc_warehouse", return_value="Gudang Jakarta - JURI"),
             patch(f"{MODULE}._image_url", return_value="/assets/foto.png"),
             patch(f"{MODULE}._save_website_item") as save,
         ):
@@ -257,12 +265,39 @@ class TestStorefrontItemSync(IntegrationTestCase):
         with (
             patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
             patch(f"{MODULE}.frappe.get_doc", return_value=web_item),
+            patch(f"{MODULE}._frc_warehouse", return_value="Gudang Jakarta - JURI"),
             patch(f"{MODULE}._image_url", return_value="/assets/foto.png"),
             patch(f"{MODULE}._save_website_item") as save,
         ):
             _upsert_website_item("PEL260076", "Paper Bag Ropi", True)
 
         save.assert_not_called()
+
+    def test_existing_website_item_repoints_a_warehouse_that_cannot_ship_it(self):
+        """A warehouse with no stock keeps the card hidden, so repoint it."""
+        from frc_webshop.setup.publish_storefront_items import _upsert_website_item
+
+        web_item = frappe._dict(
+            published=1,
+            website_warehouse="Gudang Barang Jadi - JURI",
+            website_image="/assets/foto.png",
+            flags=frappe._dict(),
+        )
+
+        def stock(warehouse, warehouses=None):
+            return None if warehouses else "Gudang Jakarta - JURI"
+
+        with (
+            patch(f"{MODULE}._website_item_name", return_value="WEB-ITM-0099"),
+            patch(f"{MODULE}.frappe.get_doc", return_value=web_item),
+            patch(f"{MODULE}._frc_warehouse", side_effect=stock),
+            patch(f"{MODULE}._image_url", return_value="/assets/foto.png"),
+            patch(f"{MODULE}._save_website_item") as save,
+        ):
+            _upsert_website_item("PEL260076", "Paper Bag Ropi", True)
+
+        self.assertEqual(web_item.website_warehouse, "Gudang Jakarta - JURI")
+        save.assert_called_once_with(web_item)
 
     def test_unticking_an_already_hidden_item_still_clears_the_tick(self):
         from frc_webshop.setup.publish_storefront_items import _upsert_website_item

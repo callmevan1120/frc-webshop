@@ -49,6 +49,10 @@ get_website_user_home_page = [
 	"frc_webshop.webshop_shell.get_website_user_home_page"
 ]
 
+after_migrate = [
+	"frc_webshop.setup.publish_storefront_items.publish_storefront_items"
+]
+
 update_website_context = [
 	"frc_webshop.webshop_shell.enable_portal_sidebar",
 	"frc_webshop.webshop_shell.close_orders_route",

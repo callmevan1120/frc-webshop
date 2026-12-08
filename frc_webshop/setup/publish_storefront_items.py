@@ -62,8 +62,8 @@ def _upsert_website_item(
 
 	`clear_tick=False` keeps the Item checkbox ticked, for hiding an item that
 	stays wanted in the catalogue (a disabled Item). An existing Website Item
-	also picks up a missing photo or warehouse, so items published before those
-	were set catch up on the next reconcile.
+	also picks up a missing photo or a warehouse that cannot ship the item, so
+	items published before that was set catch up on the next reconcile.
 	"""
 	name = _website_item_name(item_code)
 	doc = (
@@ -76,9 +76,15 @@ def _upsert_website_item(
 		doc.web_item_name = item_name
 		doc.published = 1
 	save = not name
-	if not doc.get("website_warehouse"):
-		# Without a warehouse the listing counts every stock item as out of
-		# stock and hides its card, so a hand-made Website Item must catch up too.
+	current = doc.get("website_warehouse")
+	if published and current and not _frc_warehouse(item_code, [current]):
+		# An empty warehouse is not the only way to hide the card: a warehouse
+		# that no longer holds the item is counted as out of stock too, so treat
+		# it as missing and point it at a warehouse that can ship. A group
+		# warehouse is kept, because the listing expands it to its children.
+		if not frappe.get_cached_value("Warehouse", current, "is_group"):
+			current = None
+	if published and not current:
 		warehouse = _frc_warehouse(item_code)
 		if warehouse:
 			doc.website_warehouse = warehouse
@@ -214,7 +220,7 @@ def ensure_page_size() -> None:
 
 
 def publish_storefront_items() -> int:
-	"""Reconcile the catalogue with the ticked items; run by the setup patches."""
+	"""Reconcile the catalogue with the ticked items; the after_migrate hook runs it."""
 	ensure_page_size()
 	warehouses = _frc_warehouses()
 	published = 0
